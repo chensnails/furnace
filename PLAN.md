@@ -185,7 +185,7 @@ HardwareInfo
 | `list_history()` / `delete_history(id)` | 历史记录 |
 | `export_result(id, format)` | 导出 JSON / PNG |
 
-历史记录存 `%APPDATA%\furnace\history\*.json`；exe 旁边有 `data` 文件夹时改存 `data\history\`（放 U 盘随身带用）。
+历史记录存 `%APPDATA%\furnace\history\*.json`；exe 旁边有 `furnace-data` 文件夹时改存 `furnace-data\history\`（放 U 盘随身带用）。
 
 ---
 
@@ -252,7 +252,7 @@ HardwareInfo
 - 在线排行榜 / 上传成绩（要服务器、要防作弊，v2 再做）
 - 实时温度、风扇、功耗监控（需要内核驱动，会报毒）
 - 烤机 / 稳定性测试
-- 驱动更新、清理垃圾、系统优化——**永远不做**，这就是我们和鲁大师的区别
+- 自动下载安装驱动、清理垃圾、系统优化——**永远不做**，这就是我们和鲁大师的区别。显卡驱动只做"一键打开厂商官网下载页"（2026-11-30 加，点了才用浏览器打开，程序本身不联网）
 - Linux / macOS 版本
 
 ---
