@@ -22,10 +22,12 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("info") => info(&args[1..]),
         Some("bench") => bench_cmd(&args[1..]),
-        _ => {
+        None | Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
+        // 打错子命令要返回非 0,脚本才发现得了
+        Some(other) => usage_error(&format!("不认识的命令:{other}")),
     }
 }
 
@@ -63,10 +65,19 @@ fn bench_cmd(args: &[String]) -> ExitCode {
                 list();
                 return ExitCode::SUCCESS;
             }
-            "--disk" => opts.disk_dir = it.next().map(Into::into),
+            "--disk" => match it.next().filter(|s| !s.starts_with("--")) {
+                Some(dir) => opts.disk_dir = Some(dir.into()),
+                None => return usage_error("--disk 后面要跟测试位置,如 D:\\"),
+            },
             "--size" => match it.next().and_then(|s| s.parse().ok()) {
-                Some(mb) => opts.disk_size_mb = mb,
-                None => return usage_error("--size 后面要跟数字(MB)"),
+                Some(mb) if SIZE_RANGE_MB.contains(&mb) => opts.disk_size_mb = mb,
+                _ => {
+                    return usage_error(&format!(
+                        "--size 后面要跟 {} 到 {} 之间的数字(MB)",
+                        SIZE_RANGE_MB.start(),
+                        SIZE_RANGE_MB.end()
+                    ));
+                }
             },
             "--gpu" => match it.next().and_then(|s| s.parse().ok()) {
                 Some(i) => opts.gpu_index = Some(i),
@@ -83,6 +94,15 @@ fn bench_cmd(args: &[String]) -> ExitCode {
     if opts.categories.is_empty() {
         opts.categories = Category::ALL.to_vec();
     }
+    // 显卡序号越界时别悄悄换成默认显卡
+    if let Some(i) = opts.gpu_index
+        && opts.categories.contains(&Category::Gpu)
+    {
+        let count = bench::gpu::list_adapters().len();
+        if i >= count {
+            return usage_error(&format!("没有序号 {i} 的显卡,共 {count} 块(见 --list)"));
+        }
+    }
 
     let cancel = CANCEL.get_or_init(CancelToken::new).clone();
     install_ctrl_c();
@@ -90,21 +110,21 @@ fn bench_cmd(args: &[String]) -> ExitCode {
     for w in bench::precheck::run() {
         eprintln!("提示:{w}");
     }
-    let mut last_len = 0usize;
+    // 进度行原地刷新:新内容比上一行短时补空格盖掉残字,宽度按终端显示宽度算(中文占两格)
+    let mut last_width = 0usize;
     let result = bench::run(&opts, &cancel, &mut |p| {
-        let line = format!("[{:>3.0}%] {}", p.fraction * 100.0, p.stage);
-        let pad = last_len.saturating_sub(line.chars().count());
-        eprint!("\r{line}{}", " ".repeat(pad));
-        last_len = line.chars().count();
-        if let Some(s) = &p.finished {
-            eprintln!(
-                "\r  {:<22} {:>12.2} {}{}",
-                s.name,
-                s.value,
-                s.unit,
-                " ".repeat(pad)
-            );
-            last_len = 0;
+        let line = match &p.finished {
+            Some(s) => format!("  {:<22} {:>12.2} {}", s.name, s.value, s.unit),
+            None => format!("[{:>3.0}%] {}", p.fraction * 100.0, p.stage),
+        };
+        let width = display_width(&line);
+        let pad = " ".repeat(last_width.saturating_sub(width));
+        if p.finished.is_some() {
+            eprintln!("\r{line}{pad}");
+            last_width = 0;
+        } else {
+            eprint!("\r{line}{pad}");
+            last_width = width;
         }
         let _ = std::io::stderr().flush();
     });
@@ -180,15 +200,32 @@ fn usage_error(msg: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-/// Ctrl+C / 关窗口时只置取消标记,让跑分自己收尾(删测试文件)再退出
+/// 硬盘测试文件大小的允许范围(MB)
+const SIZE_RANGE_MB: std::ops::RangeInclusive<u64> = 64..=65536;
+
+/// 终端里的显示宽度:中日韩文字和全角符号占两格
+fn display_width(s: &str) -> usize {
+    s.chars()
+        .map(|c| if (c as u32) >= 0x2E80 { 2 } else { 1 })
+        .sum()
+}
+
+/// 第一次 Ctrl+C 只置取消标记,让跑分自己收尾后退出;第二次交还给系统默认处理(直接结束进程),
+/// 免得卡在不检查取消的地方(采集硬件、显卡初始化)时怎么按都停不下来。
+/// 关窗口、强行结束时来不及收尾,硬盘测试文件靠"关闭即删除"由系统删掉。
 #[cfg(windows)]
 fn install_ctrl_c() {
     use windows::Win32::System::Console::SetConsoleCtrlHandler;
     use windows::core::BOOL;
     unsafe extern "system" fn handler(_ctrl: u32) -> BOOL {
-        if let Some(c) = CANCEL.get() {
-            c.cancel();
+        let Some(c) = CANCEL.get() else {
+            return BOOL::from(false);
+        };
+        if c.is_cancelled() {
+            return BOOL::from(false);
         }
+        eprintln!("\n正在取消,再按一次 Ctrl+C 强制退出……");
+        c.cancel();
         BOOL::from(true)
     }
     unsafe {

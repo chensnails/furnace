@@ -177,7 +177,9 @@ export interface SubResult {
 export interface CategoryResult {
   category: Category;
   name: string;
+  /** 已测完的子项。跳过的大项也可能带着跳过前测完的那几项 */
   subtests: SubResult[];
+  /** 跳过原因;不为 null 时 subtests 可能为空(整项跳过),也可能有一部分(中途跳过) */
   skipped: string | null;
   detail: string | null;
 }
@@ -213,7 +215,8 @@ export interface BenchRecord {
 }
 
 export type BenchDone =
-  | { status: "finished"; record: BenchRecord }
+  /** save_error 不为 null:跑完了但没存进历史(磁盘满、权限等),结果照样显示 */
+  | { status: "finished"; record: BenchRecord; save_error: string | null }
   | { status: "cancelled" }
   | { status: "failed"; message: string };
 
@@ -256,13 +259,19 @@ export const api = {
   cancelBenchmark: () => invoke<void>("cancel_benchmark"),
   listHistory: () => invoke<BenchRecord[]>("list_history"),
   deleteHistory: (id: string) => invoke<void>("delete_history", { id }),
-  /** 导出到"下载"文件夹,返回文件路径 */
-  exportJson: (id: string) => invoke<string>("export_result", { id, format: "json" }),
+  /** 导出到"下载"文件夹,返回文件路径。直接传记录本身,没存进历史的结果也能导出 */
+  exportJson: (record: BenchRecord) => invoke<string>("export_json", { record }),
   /** pngBase64 可以带 "data:image/png;base64," 前缀 */
-  exportPng: (id: string, pngBase64: string) =>
-    invoke<string>("export_result", { id, format: "png", pngBase64 }),
-  /** 在资源管理器里选中文件 */
+  exportPng: (id: string, pngBase64: string) => invoke<string>("export_png", { id, pngBase64 }),
+  /** 在资源管理器里选中文件;只接受导出目录里、本程序导出的文件 */
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+  /** 后端现在有没有跑分在进行(界面刷新后用来接回进行中的跑分) */
+  benchStatus: () => invoke<{ running: boolean }>("bench_status"),
+  /**
+   * 用浏览器打开显卡厂商的官方驱动下载页。vendor 就是 Gpu.vendor,
+   * 支持 "NVIDIA" / "AMD" / "Intel",别的厂商返回错误。地址写死在后端,程序本身不联网
+   */
+  openDriverPage: (vendor: string) => invoke<void>("open_driver_page", { vendor }),
   appInfo: () => invoke<AppInfo>("app_info"),
   /** 用浏览器打开项目主页(后端写死的地址) */
   openRepository: () => invoke<void>("open_repository"),

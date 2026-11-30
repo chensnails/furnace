@@ -1,16 +1,21 @@
 //! 历史记录:每次跑分一个 JSON 文件。
 //!
 //! - 默认存 `%APPDATA%\furnace\history\`:exe 放在"下载"之类的地方,旁边不会多出文件夹
-//! - exe 旁边有 `data` 文件夹时改存 `data\history\`:想放 U 盘随身带、数据跟着走,手动建这个文件夹就行
+//! - exe 旁边有 `furnace-data` 文件夹时改存 `furnace-data\history\`:想放 U 盘随身带、数据跟着走,
+//!   手动建这个文件夹就行。名字特意不用 `data`,免得"下载"里本来就有的 data 文件夹被误用
 
 use bench::BenchRecord;
+use std::io::Write;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+
+/// exe 旁边有这个文件夹就存这里
+const PORTABLE_DIR: &str = "furnace-data";
 
 fn dir(app: &AppHandle) -> Result<PathBuf, String> {
     let portable = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(|d| d.join("data")))
+        .and_then(|p| p.parent().map(|d| d.join(PORTABLE_DIR)))
         .filter(|d| d.is_dir());
     let base = match portable {
         Some(d) => d,
@@ -30,7 +35,7 @@ pub fn dir_path(app: &AppHandle) -> Option<PathBuf> {
     dir(app).ok()
 }
 
-fn file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+fn safe(id: &str) -> Result<String, String> {
     let safe: String = id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -38,17 +43,38 @@ fn file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     if safe.is_empty() {
         return Err("记录编号不对".into());
     }
-    Ok(dir(app)?.join(format!("{safe}.json")))
+    Ok(safe)
 }
 
-pub fn save(app: &AppHandle, record: &BenchRecord) -> Result<(), String> {
-    let json = serde_json::to_vec_pretty(record).map_err(|e| e.to_string())?;
-    std::fs::write(file(app, &record.id)?, json).map_err(|e| e.to_string())
+fn file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    Ok(dir(app)?.join(format!("{}.json", safe(id)?)))
 }
 
-pub fn load(app: &AppHandle, id: &str) -> Result<BenchRecord, String> {
-    let bytes = std::fs::read(file(app, id)?).map_err(|e| format!("读记录失败:{e}"))?;
-    serde_json::from_slice(&bytes).map_err(|e| format!("记录文件损坏:{e}"))
+/// 保存一条新记录。编号按开始时间到秒,同一秒跑了两次就在后面加 `-2`、`-3`,
+/// 并把新编号写回记录;绝不覆盖已有的记录。
+pub fn save(app: &AppHandle, record: &mut BenchRecord) -> Result<(), String> {
+    let dir = dir(app)?;
+    let base = safe(&record.id)?;
+    for n in 1..100 {
+        let id = if n == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{n}")
+        };
+        let mut f = match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dir.join(format!("{id}.json")))
+        {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("写记录失败:{e}")),
+        };
+        record.id = id;
+        let json = serde_json::to_vec_pretty(record).map_err(|e| e.to_string())?;
+        return f.write_all(&json).map_err(|e| format!("写记录失败:{e}"));
+    }
+    Err("同一秒的记录太多".into())
 }
 
 /// 全部记录,新的在前。读不了的文件跳过。
@@ -56,7 +82,11 @@ pub fn list(app: &AppHandle) -> Result<Vec<BenchRecord>, String> {
     let mut records: Vec<BenchRecord> = std::fs::read_dir(dir(app)?)
         .map_err(|e| e.to_string())?
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter(|e| {
+            e.path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("json"))
+        })
         .filter_map(|e| std::fs::read(e.path()).ok())
         .filter_map(|b| serde_json::from_slice(&b).ok())
         .collect();
