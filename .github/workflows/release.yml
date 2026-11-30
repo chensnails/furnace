@@ -1,0 +1,74 @@
+# 推送 v* 标签时自动打包并发布到 Releases:安装版、便携版、SHA256 校验值
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: 前端依赖
+        working-directory: app
+        run: pnpm install --frozen-lockfile
+
+      - name: 打包
+        working-directory: app
+        run: pnpm tauri build
+
+      # GitHub 的发布附件名不支持中文(会被删掉或乱码),对外文件名一律用英文
+      - name: 整理发布文件
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $conf = (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($conf -ne $version) {
+            Write-Output "::error::标签版本 $version 和 tauri.conf.json 里的 $conf 不一致"
+            exit 1
+          }
+          New-Item -ItemType Directory -Force out | Out-Null
+          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $setup.FullName "out/furnace_${version}_x64-setup.exe"
+          Copy-Item target/release/furnace.exe "out/furnace_${version}_x64-portable.exe"
+
+          # 体积目标:安装包 ≤ 15 MB,便携版 ≤ 20 MB,超了就在构建摘要里标出来
+          $limits = @{ "setup" = 15MB; "portable" = 20MB }
+          foreach ($f in Get-ChildItem out/*.exe) {
+            $kind = if ($f.Name -like "*setup*") { "setup" } else { "portable" }
+            $mb = [math]::Round($f.Length / 1MB, 2)
+            Write-Output "$($f.Name):$mb MB"
+            if ($f.Length -gt $limits[$kind]) {
+              Write-Output "::warning::$($f.Name) 有 $mb MB,超过体积目标"
+            }
+          }
+
+          Get-ChildItem out/*.exe | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii out/SHA256SUMS.txt
+          Get-Content out/SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          draft: true
+          generate_release_notes: true

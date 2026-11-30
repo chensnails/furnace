@@ -102,8 +102,8 @@
 
 | 文件 | 说明 |
 |---|---|
-| `炉大师_x.y.z_x64-setup.exe` | 安装版 |
-| `炉大师-便携版-x.y.z.exe` | 便携版，单个文件，双击就用，数据存在程序旁边 |
+| `furnace_x.y.z_x64-setup.exe` | 安装版 |
+| `furnace_x.y.z_x64-portable.exe` | 便携版，单个文件，双击就用，数据存在程序旁边 |
 | `SHA256SUMS.txt` | 校验值 |
 
 **系统要求**：Windows 10 / 11 64 位。需要 Microsoft Edge WebView2 运行时：Windows 11 自带；Windows 10 上安装版会自动装，便携版检测不到会提示去微软官网下载。
@@ -111,7 +111,7 @@
 **"Windows 已保护你的电脑"怎么办**：炉大师没有购买代码签名证书，第一次运行时 SmartScreen 会拦一下。点 **更多信息 → 仍要运行** 即可。不放心的话，先核对校验值：
 
 ```powershell
-Get-FileHash .\炉大师-便携版-x.y.z.exe -Algorithm SHA256
+Get-FileHash .\furnace_x.y.z_x64-portable.exe -Algorithm SHA256
 ```
 
 输出的值和 `SHA256SUMS.txt` 里对应那一行一致，就说明文件和这里发布的是同一个。
