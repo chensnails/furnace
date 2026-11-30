@@ -1,19 +1,21 @@
 import { useState } from "react";
 import type { BenchRecord } from "../lib/api";
 import { api } from "../lib/api";
-import { UNKNOWN, fmtDate, fmtDuration } from "../lib/format";
+import { UNKNOWN, errText, fmtDate, fmtDuration } from "../lib/format";
+import { BENCH_ORDER, machineRows } from "../lib/metrics";
 import { renderShareImage } from "../lib/shareImage";
 import CategoryBlock from "../components/CategoryBlock";
-import { BENCH_ORDER } from "../components/BenchOptionsPanel";
 import { IconAlert, IconArrowLeft, IconFile, IconImage } from "../components/Icons";
 import { useToast } from "../components/Toast";
 
 interface Props {
   record: BenchRecord;
+  /** 跑完了但没存进历史的原因;null = 已保存 */
+  saveError?: string | null;
   back?: { label: string; onClick: () => void };
 }
 
-export default function ResultPage({ record, back }: Props) {
+export default function ResultPage({ record, saveError, back }: Props) {
   const toast = useToast();
   const [busy, setBusy] = useState<"png" | "json" | null>(null);
   const duration = fmtDuration(record.started_at, record.finished_at);
@@ -26,32 +28,25 @@ export default function ResultPage({ record, back }: Props) {
     setBusy(kind);
     try {
       const path =
-        kind === "png" ? await api.exportPng(record.id, renderShareImage(record)) : await api.exportJson(record.id);
+        kind === "png" ? await api.exportPng(record.id, renderShareImage(record)) : await api.exportJson(record);
       toast({
         text: kind === "png" ? "分享图已保存到下载文件夹" : "JSON 已导出到下载文件夹",
         sub: path,
         action: {
           label: "在文件夹中显示",
           onClick: () => {
-            api.revealPath(path).catch((e) => toast({ text: `打开文件夹失败:${String(e)}`, tone: "error" }));
+            api.revealPath(path).catch((e) => toast({ text: `打开文件夹失败:${errText(e)}`, tone: "error" }));
           },
         },
       });
     } catch (e) {
-      toast({ text: `${kind === "png" ? "保存分享图" : "导出 JSON"}失败:${String(e)}`, tone: "error" });
+      toast({ text: `${kind === "png" ? "保存分享图" : "导出 JSON"}失败:${errText(e)}`, tone: "error" });
     } finally {
       setBusy(null);
     }
   }
 
-  const m = record.machine;
-  const machine: [string, string | null][] = [
-    ["处理器", m.cpu],
-    ["显卡", m.gpu],
-    ["内存", m.memory],
-    ["硬盘", m.disk],
-    ["系统", m.os],
-  ];
+  const machine = machineRows(record.machine);
 
   return (
     <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-5 pb-4">
@@ -95,6 +90,16 @@ export default function ResultPage({ record, back }: Props) {
           </button>
         </div>
       </section>
+
+      {/* 没存进历史:结果照常看,提醒先导出;用提示色不用报错色,结果本身没问题 */}
+      {saveError && (
+        <div className="flex items-start gap-2 rounded border border-warn/50 bg-warn/10 px-4 py-2.5">
+          <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
+          <div className="selectable min-w-0 break-words">
+            这次结果没存进历史记录:{saveError},可以先导出 JSON 保存
+          </div>
+        </div>
+      )}
 
       {record.warnings.length > 0 && (
         <div className="flex items-start gap-2 rounded border border-warn/40 bg-warn/5 px-4 py-2.5">

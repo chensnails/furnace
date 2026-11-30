@@ -12,6 +12,7 @@ import {
   fmtVram,
   orUnknown,
 } from "./format";
+import { driverVendor } from "./hardwareRows";
 
 export type OverviewKind =
   | "computer"
@@ -34,6 +35,8 @@ export interface OverviewRow {
   params: string[];
   /** 小标签,如"主显示器" */
   tag?: string;
+  /** 显卡行:能打开官网驱动下载页的厂商 */
+  driverVendor?: string;
   error?: string;
 }
 
@@ -123,6 +126,7 @@ export function buildOverview(info: HardwareInfo): OverviewRow[] {
   listRows("gpu", "显卡", info.gpus, (g) => ({
     main: orUnknown(g.name),
     params: [g.vram_bytes != null ? fmtVram(g.vram_bytes) : `显存${UNKNOWN}`, `驱动 ${orUnknown(g.driver_version)}`],
+    driverVendor: driverVendor(g),
   }));
 
   listRows("disk", "硬盘", info.disks, (d) => ({

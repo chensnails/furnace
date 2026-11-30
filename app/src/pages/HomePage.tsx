@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { BenchRecord, GpuAdapter, HardwareInfo, Volume } from "../lib/api";
 import { CATEGORY_NAMES, api } from "../lib/api";
-import { fmtDate, fmtNumber } from "../lib/format";
-import { headline } from "../lib/metrics";
-import BenchOptionsPanel, { BENCH_ORDER, needBytes, type UiBenchOptions } from "../components/BenchOptionsPanel";
+import { errText, fmtDate, fmtNumber } from "../lib/format";
+import { BENCH_ORDER, headline } from "../lib/metrics";
+import BenchOptionsPanel, { needBytes, type UiBenchOptions } from "../components/BenchOptionsPanel";
 import ConfigSheet, { ConfigSheetSkeleton } from "../components/ConfigSheet";
 import { IconAlert, IconChevron } from "../components/Icons";
 
@@ -13,14 +13,10 @@ interface Props {
   onRetryInfo: () => void;
   latest: BenchRecord | null;
   opts: UiBenchOptions;
-  setOpts: (o: UiBenchOptions) => void;
+  setOpts: Dispatch<SetStateAction<UiBenchOptions>>;
   onStart: () => void;
   onOpenResult: (r: BenchRecord) => void;
   onOpenDetail: () => void;
-}
-
-function errMsg(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
 }
 
 export default function HomePage(props: Props) {
@@ -43,22 +39,23 @@ export default function HomePage(props: Props) {
         setGpus(g);
         const sys = d.find((v) => v.is_system) ?? d[0];
         const gpu = g.find((x) => x.discrete) ?? g[0];
-        setOpts({
-          ...opts,
-          diskRoot: opts.diskRoot ?? sys?.root ?? null,
-          gpuIndex: opts.gpuIndex ?? gpu?.index ?? null,
-        });
+        // 函数式更新:读取期间用户改过的选项不能被冲掉,只补还没选的分区和显卡
+        setOpts((o) => ({
+          ...o,
+          diskRoot: o.diskRoot ?? sys?.root ?? null,
+          gpuIndex: o.gpuIndex ?? gpu?.index ?? null,
+        }));
       })
-      .catch((e) => alive && setOptError(`读取分区和显卡失败:${errMsg(e)}`));
+      .catch((e) => alive && setOptError(`读取分区和显卡失败:${errText(e)}`));
     return () => {
       alive = false;
     };
-    // opts 只在读完时取一次默认值,不跟着变
-  }, [showOpts, disks]);
+  }, [showOpts, disks, setOpts]);
 
   const selDisk = disks?.find((d) => d.root === opts.diskRoot);
   const diskShort = opts.categories.includes("disk") && selDisk != null && selDisk.free_bytes < needBytes(opts.sizeMb);
-  const canStart = opts.categories.length > 0 && !diskShort && !checking;
+  const ready = opts.categories.length > 0 && !diskShort;
+  const canStart = ready && !checking;
 
   async function begin() {
     setChecking(true);
@@ -156,7 +153,8 @@ export default function HomePage(props: Props) {
             </div>
             <div className="mt-3 flex gap-2 pl-6">
               <button
-                className="rounded bg-ember px-3 py-1 text-[13px] font-semibold text-ash-950 hover:brightness-110"
+                className="rounded bg-ember px-3 py-1 text-[13px] font-semibold text-ash-950 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={!ready}
                 onClick={() => {
                   setNotices(null);
                   onStart();
@@ -174,8 +172,12 @@ export default function HomePage(props: Props) {
           </div>
         )}
 
+        {/* 跑分前检查那半秒里锁住选项:检查完开始的就是点"开始跑分"时看到的选项 */}
         {showOpts && (
-          <div className="relative mt-3">
+          <div
+            className={`relative mt-3 transition-opacity ${checking ? "pointer-events-none opacity-60" : ""}`}
+            inert={checking}
+          >
             <BenchOptionsPanel value={opts} onChange={setOpts} disks={disks} gpus={gpus} loadError={optError} />
           </div>
         )}

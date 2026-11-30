@@ -1,6 +1,6 @@
 // 把 HardwareInfo 摊成"分类 → 条目组 → 名称/值"三层,配置详情页按它画表格、按行复制
 
-import type { HardwareInfo } from "./api";
+import type { Gpu, HardwareInfo } from "./api";
 import {
   UNKNOWN,
   fmtBinary,
@@ -27,7 +27,17 @@ export interface Row {
 export interface Group {
   title?: string;
   badge?: string;
+  /** 显卡组:能打开官网驱动下载页的厂商 */
+  driverVendor?: string;
   rows: Row[];
+}
+
+/** 后端 open_driver_page 认的厂商(值和 Gpu.vendor 一样) */
+const DRIVER_VENDORS = ["NVIDIA", "AMD", "Intel"];
+
+/** 这块显卡能不能一键打开官网驱动页;能就返回厂商名 */
+export function driverVendor(g: Gpu): string | undefined {
+  return g.vendor != null && DRIVER_VENDORS.includes(g.vendor) ? g.vendor : undefined;
 }
 
 export type SectionKey =
@@ -145,6 +155,7 @@ export function buildSections(info: HardwareInfo): Section[] {
       empty: info.gpus.length === 0 ? "没有读到显卡" : undefined,
       groups: info.gpus.map((g) => ({
         title: orUnknown(g.name),
+        driverVendor: driverVendor(g),
         rows: [
           row("型号", g.name),
           row("厂商", g.vendor),

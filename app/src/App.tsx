@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BenchOptions, BenchRecord, HardwareInfo } from "./lib/api";
 import { api } from "./lib/api";
+import { errText } from "./lib/format";
+import { BENCH_ORDER } from "./lib/metrics";
 import SideNav, { type Tab } from "./components/SideNav";
 import { ToastProvider, useToast } from "./components/Toast";
-import { BENCH_ORDER, type UiBenchOptions } from "./components/BenchOptionsPanel";
+import type { UiBenchOptions } from "./components/BenchOptionsPanel";
 import HomePage from "./pages/HomePage";
 import DetailPage from "./pages/DetailPage";
 import BenchPage from "./pages/BenchPage";
@@ -14,10 +16,34 @@ import AboutPage from "./pages/AboutPage";
 type Page =
   | { name: Tab }
   | { name: "bench" }
-  | { name: "result"; record: BenchRecord; from: "bench" | "history" | "home" };
+  | { name: "result"; record: BenchRecord; from: "bench" | "history" | "home"; saveError?: string | null };
 
-function errText(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
+interface BenchRun {
+  options: BenchOptions | null;
+  token: number;
+  /** 刷新后接回的,不是这个界面开始的 */
+  resume: boolean;
+  startedAt: number;
+}
+
+// 开始跑分时把选项和开始时刻记进 sessionStorage:界面刷新后接回进行中的跑分,用它画大项顺序、接着算已用时间
+const SESSION_KEY = "furnace.bench";
+
+function rememberBench(options: BenchOptions, startedAt: number) {
+  try {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ options, startedAt }));
+  } catch {
+    // 存不了只是接回时少点信息
+  }
+}
+
+function recallBench(): { options: BenchOptions; startedAt: number } | null {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
@@ -43,7 +69,12 @@ function Shell() {
     sizeMb: 1024,
     gpuIndex: null,
   });
-  const [bench, setBench] = useState<{ options: BenchOptions; token: number } | null>(null);
+  // 跑分前检查是异步的,开始时读最新选项,不用点按钮那一刻闭包里的旧值
+  const optsRef = useRef(opts);
+  useEffect(() => {
+    optsRef.current = opts;
+  });
+  const [bench, setBench] = useState<BenchRun | null>(null);
   const [locked, setLocked] = useState(false);
 
   const loadInfo = useCallback(() => {
@@ -67,15 +98,40 @@ function Shell() {
     loadHistory();
   }, [loadInfo, loadHistory]);
 
+  // 界面启动(含刷新)时问一次后端:还在跑就直接进跑分页接着收进度,锁住导航
+  useEffect(() => {
+    let alive = true;
+    api
+      .benchStatus()
+      .then(({ running }) => {
+        if (!alive || !running) return;
+        const saved = recallBench();
+        setBench(
+          (b) =>
+            b ?? { options: saved?.options ?? null, token: Date.now(), resume: true, startedAt: saved?.startedAt ?? Date.now() },
+        );
+        setLocked(true);
+        setPage({ name: "bench" });
+      })
+      // 查不到就当没在跑
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   function startBench() {
+    const o = optsRef.current;
     const options: BenchOptions = {
-      categories: opts.categories,
-      disk_dir: opts.diskRoot,
-      disk_size_mb: opts.sizeMb,
-      gpu_index: opts.gpuIndex,
+      categories: o.categories,
+      disk_dir: o.diskRoot,
+      disk_size_mb: o.sizeMb,
+      gpu_index: o.gpuIndex,
       quick: false,
     };
-    setBench({ options, token: Date.now() });
+    const now = Date.now();
+    rememberBench(options, now);
+    setBench({ options, token: now, resume: false, startedAt: now });
     setLocked(true);
     setPage({ name: "bench" });
   }
@@ -119,10 +175,20 @@ function Shell() {
           <BenchPage
             options={bench.options}
             token={bench.token}
-            onFinished={(record) => {
+            resume={bench.resume}
+            startedAt={bench.startedAt}
+            onFinished={(record, saveError) => {
               setLocked(false);
-              setHistory((h) => [record, ...(h ?? []).filter((x) => x.id !== record.id)]);
-              setPage({ name: "result", record, from: "bench" });
+              // 没存进历史就不往列表里加,免得看着像已保存;结果页会提示先导出
+              if (saveError == null) {
+                // 列表之前没读成功就整份重读(顺带清掉错误提示),读成功过就直接插到最前
+                if (history == null) loadHistory();
+                else {
+                  setHistoryError(null);
+                  setHistory((h) => [record, ...(h ?? []).filter((x) => x.id !== record.id)]);
+                }
+              }
+              setPage({ name: "result", record, from: "bench", saveError });
             }}
             onCancelled={() => {
               setLocked(false);
@@ -130,6 +196,12 @@ function Shell() {
               toast({ text: "已取消,测试文件已清理" });
             }}
             onFailed={() => setLocked(false)}
+            onLost={() => {
+              setLocked(false);
+              loadHistory();
+              setPage({ name: "home" });
+              toast({ text: "跑分在界面刷新期间已经结束,跑完的结果可以在历史记录里查看" });
+            }}
             onExit={() => setPage({ name: "home" })}
           />
         )}
@@ -137,6 +209,7 @@ function Shell() {
           <ResultPage
             key={page.record.id}
             record={page.record}
+            saveError={page.saveError}
             back={
               page.from === "history"
                 ? { label: "返回历史记录", onClick: () => navigate("history") }

@@ -2,21 +2,23 @@ import { useState } from "react";
 import type { CategoryResult } from "../lib/api";
 import { CATEGORY_NAMES } from "../lib/api";
 import { UNKNOWN, fmtNumber } from "../lib/format";
-import { betterText } from "../lib/metrics";
+import { betterText, isPartial } from "../lib/metrics";
 import { IconChevron } from "./Icons";
 
 /** 结果页的一个大项:醒目地列出各子项实测值,展开看 3 轮数据和测试说明 */
 export default function CategoryBlock({ result }: { result: CategoryResult }) {
   const [open, setOpen] = useState(false);
-  const skipped = result.skipped != null;
-  const canOpen = result.subtests.length > 0;
+  const hasData = result.subtests.length > 0;
+  // 中途跳过:列已测完的子项,底下写明跳过原因
+  const partial = isPartial(result);
 
   return (
     <section className="flex min-w-0 flex-col rounded-md border border-ash-800 bg-ash-900">
       <header className="flex items-center gap-3 border-b border-ash-800 px-4 py-2.5">
         <span className="h-4 w-[3px] shrink-0 rounded bg-ember" />
         <h3 className="text-[15px] font-semibold">{CATEGORY_NAMES[result.category]}</h3>
-        {canOpen && (
+        {partial && <span className="shrink-0 rounded border border-warn/50 px-1.5 text-xs text-warn">部分完成</span>}
+        {hasData && (
           <button
             className="ml-auto flex items-center gap-1 text-xs text-ash-400 hover:text-ink"
             onClick={() => setOpen((v) => !v)}
@@ -28,10 +30,8 @@ export default function CategoryBlock({ result }: { result: CategoryResult }) {
         )}
       </header>
 
-      {skipped ? (
-        <div className="px-4 py-5 text-ash-400">已跳过:{result.skipped}</div>
-      ) : result.subtests.length === 0 ? (
-        <div className="px-4 py-5 text-ash-400">没有数据</div>
+      {!hasData ? (
+        <div className="px-4 py-5 text-ash-400">{result.skipped != null ? `已跳过:${result.skipped}` : "没有数据"}</div>
       ) : (
         <ul className="flex flex-col px-4 py-1.5">
           {result.subtests.map((s) => (
@@ -56,10 +56,15 @@ export default function CategoryBlock({ result }: { result: CategoryResult }) {
         </ul>
       )}
 
+      {partial && (
+        <p className="selectable mx-4 mb-2 rounded border border-warn/30 bg-warn/5 px-3 py-1.5 text-[13px] text-ash-400">
+          其余项目已跳过:{result.skipped}
+        </p>
+      )}
       {open && result.detail && (
         <p className="mt-auto border-t border-ash-800 px-4 py-2 text-xs text-ash-400">{result.detail}</p>
       )}
-      {!open && result.detail && !skipped && (
+      {!open && result.detail && hasData && (
         <p className="mt-auto truncate px-4 pb-2.5 text-xs text-hint" title={result.detail}>
           {result.detail}
         </p>

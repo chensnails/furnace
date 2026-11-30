@@ -3,7 +3,9 @@ import type { HardwareInfo } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { buildSections, rowCopyText, type Row, type Section, type SectionKey } from "../lib/hardwareRows";
 import CopyAllButton from "../components/CopyAllButton";
+import DriverButton from "../components/DriverButton";
 import { IconAlert, IconCheck, IconCopy } from "../components/Icons";
+import { useToast } from "../components/Toast";
 
 interface Props {
   info: HardwareInfo | null;
@@ -30,9 +32,12 @@ export default function DetailPage({ info, infoError, onRetryInfo }: Props) {
   function onScroll() {
     const box = scroller.current;
     if (!box) return;
-    // 滚到底时高亮最后一个,否则取顶部已经越过的最后一个分类
+    // 滚到底时高亮最后一个,否则取顶部已经越过的最后一个分类。
+    // 例外:点了靠后的分类(目标在最后一屏,滚不到顶)也会滚到底,这时选中的分类标题还在视口里,就保持不变
     if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) {
-      setActive(sections[sections.length - 1]?.key ?? null);
+      const el = current != null ? refs.current.get(current) : undefined;
+      const visible = el != null && el.offsetTop >= box.scrollTop - 4 && el.offsetTop < box.scrollTop + box.clientHeight;
+      if (!visible) setActive(sections[sections.length - 1]?.key ?? null);
       return;
     }
     let hit = sections[0]?.key ?? null;
@@ -146,6 +151,11 @@ function SectionBlock({ section: s, refCb }: { section: Section; refCb: (el: HTM
               {g.badge && (
                 <span className="num shrink-0 rounded border border-ember/50 px-1.5 text-xs text-ember">{g.badge}</span>
               )}
+              {g.driverVendor && (
+                <span className="ml-auto">
+                  <DriverButton vendor={g.driverVendor} />
+                </span>
+              )}
             </div>
           )}
           <div className="overflow-hidden rounded border border-ash-800 bg-ash-900">
@@ -165,13 +175,16 @@ function countOf(key: SectionKey, groups: number): number {
 }
 
 function InfoRow({ row, first }: { row: Row; first: boolean }) {
+  const toast = useToast();
   const [copied, setCopied] = useState(false);
   const lines = row.value.split("\n");
   async function copy() {
-    if (await copyText(rowCopyText(row))) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
+    if (!(await copyText(rowCopyText(row)))) {
+      toast({ text: "复制失败,剪贴板不可用", tone: "error" });
+      return;
     }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1200);
   }
   return (
     <div

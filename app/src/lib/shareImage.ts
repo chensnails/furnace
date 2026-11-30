@@ -1,13 +1,14 @@
-// 分享图:canvas 画一张 1200×675 的 PNG,四个大项各列几项关键实测值 + 配置摘要,不含序列号
+// 分享图:canvas 画一张 PNG,四个大项各列几项关键实测值 + 配置摘要,不含序列号。
+// 按 1200×675 的坐标画,画布放大 2 倍(2400×1350),高分屏和聊天软件里看着不糊
 
 import type { BenchRecord, CategoryResult } from "./api";
 import { CATEGORY_NAMES } from "./api";
 import { UNKNOWN, fmtDate, fmtNumber } from "./format";
-import { KEY_METRICS, shortName } from "./metrics";
-import { BENCH_ORDER } from "../components/BenchOptionsPanel";
+import { BENCH_ORDER, KEY_METRICS, machineRows, shortName } from "./metrics";
 
 const W = 1200;
 const H = 675;
+const SCALE = 2;
 const SANS = `"Segoe UI", "Microsoft YaHei", sans-serif`;
 const NUM = `Bahnschrift, "Segoe UI", "Microsoft YaHei", sans-serif`;
 
@@ -55,7 +56,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-/** 一个大项的面板:名字 + 最多三列实测值 */
+/** 一个大项的面板:名字 + 最多三列实测值;中途跳过的在标题行右边写跳过原因 */
 function drawPanel(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -82,16 +83,28 @@ function drawPanel(
   const inner = x + 24;
   const innerW = w - 48;
 
-  if (!result || result.skipped != null) {
+  const note = (text: string) => {
     ctx.fillStyle = C_DIM;
     ctx.font = `400 17px ${SANS}`;
-    ctx.fillText(fit(ctx, result ? `已跳过:${result.skipped}` : "这次没有测", innerW), inner, y + 104);
-    return;
+    ctx.fillText(fit(ctx, text, innerW), inner, y + 104);
+  };
+  if (!result) return note("这次没有测");
+  if (result.subtests.length === 0) return note(result.skipped != null ? `已跳过:${result.skipped}` : "没有数据");
+
+  // 中途跳过:标题后面写明,数值照常列已测完的
+  if (result.skipped != null) {
+    ctx.font = `700 22px ${SANS}`;
+    const titleEnd = x + 38 + ctx.measureText(name).width + 14;
+    ctx.fillStyle = C_FAINT;
+    ctx.font = `400 14px ${SANS}`;
+    ctx.fillText(fit(ctx, `部分完成 · 已跳过:${result.skipped}`, x + w - 24 - titleEnd), titleEnd, y + 42);
   }
 
-  const subs = ids
+  // 关键子项一个都没测到(中途跳过时常见)就拿已测的前几项顶上
+  const keyed = ids
     .map((id) => result.subtests.find((s) => s.id === id))
     .filter((s): s is NonNullable<typeof s> => s != null);
+  const subs = keyed.length > 0 ? keyed : result.subtests.slice(0, 3);
   const colW = innerW / 3;
   subs.forEach((s, i) => {
     const mx = inner + i * colW;
@@ -118,10 +131,11 @@ function drawPanel(
 
 export function renderShareImage(record: BenchRecord): string {
   const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = W * SCALE;
+  canvas.height = H * SCALE;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("无法创建画布");
+  ctx.scale(SCALE, SCALE);
 
   // 底色 + 炉膛底光
   ctx.fillStyle = C_BG;
@@ -172,14 +186,7 @@ export function renderShareImage(record: BenchRecord): string {
   const sy = top + ph * 2 + gap + 34;
   ctx.fillStyle = C_LINE;
   ctx.fillRect(PAD, sy - 20, W - PAD * 2, 1);
-  const m = record.machine;
-  const items: [string, string | null][] = [
-    ["处理器", m.cpu],
-    ["显卡", m.gpu],
-    ["内存", m.memory],
-    ["硬盘", m.disk],
-    ["系统", m.os],
-  ];
+  const items = machineRows(record.machine);
   const colW = (W - PAD * 2) / 2;
   items.forEach(([label, value], i) => {
     const cx = PAD + (i % 2) * colW;

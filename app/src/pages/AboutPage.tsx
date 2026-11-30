@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AppInfo } from "../lib/api";
 import { api } from "../lib/api";
+import { errText } from "../lib/format";
 import { FlameMark, IconCheck, IconFolder, IconLink } from "../components/Icons";
 import { useToast } from "../components/Toast";
 
@@ -10,10 +11,6 @@ const PRINCIPLES: [string, string][] = [
   ["不要管理员权限", "普通用户权限就能运行"],
   ["不采集序列号", "硬盘、主板、内存等序列号一律不读"],
 ];
-
-function errText(e: unknown): string {
-  return typeof e === "string" ? e : e instanceof Error ? e.message : String(e);
-}
 
 export default function AboutPage() {
   const toast = useToast();

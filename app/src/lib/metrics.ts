@@ -1,6 +1,9 @@
 // 代表性实测值:首页、历史列表、分享图挑哪几项来显示。id 对应 crates/bench 里各子项的 id。
 
-import type { BenchRecord, Category, SubResult } from "./api";
+import type { BenchRecord, Category, CategoryResult, MachineSummary, SubResult } from "./api";
+
+/** 跑分顺序固定:处理器 → 内存 → 硬盘 → 显卡;结果页、历史、对比、分享图都按它排 */
+export const BENCH_ORDER: Category[] = ["cpu", "memory", "disk", "gpu"];
 
 /** 每个大项一个代表值:首页卡片、历史列表用 */
 export const HEADLINE: Record<Category, string> = {
@@ -48,6 +51,27 @@ export function findSub(record: BenchRecord, category: Category, id: string): Su
 
 export function headline(record: BenchRecord, category: Category): SubResult | undefined {
   return findSub(record, category, HEADLINE[category]);
+}
+
+/** 代表值的短名(历史列表表头):多核整数 / 读取 / 顺序读 / 3D 渲染 */
+export function headlineLabel(category: Category): string {
+  return SHORT[HEADLINE[category]];
+}
+
+/** 中途跳过:带着跳过原因,又有跳过前测完的子项 */
+export function isPartial(c: CategoryResult): boolean {
+  return c.skipped != null && c.subtests.length > 0;
+}
+
+/** 结果页、分享图底部的配置摘要,五项固定顺序 */
+export function machineRows(m: MachineSummary): [string, string | null][] {
+  return [
+    ["处理器", m.cpu],
+    ["显卡", m.gpu],
+    ["内存", m.memory],
+    ["硬盘", m.disk],
+    ["系统", m.os],
+  ];
 }
 
 export function betterText(lowerIsBetter: boolean): string {

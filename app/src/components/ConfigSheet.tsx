@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { HardwareInfo } from "../lib/api";
 import { buildOverview, type OverviewKind } from "../lib/overview";
 import CopyAllButton from "./CopyAllButton";
+import DriverButton from "./DriverButton";
 import {
   IconAudio,
   IconBattery,
@@ -71,24 +72,28 @@ export default function ConfigSheet({ info, onOpenDetail }: Props) {
                   </>
                 )}
               </div>
-              <div className="selectable min-w-0 leading-relaxed">
-                <span className="text-[14.5px] font-semibold text-ink">{r.main}</span>
-                {r.tag && (
-                  <span className="ml-2 rounded border border-ember/50 px-1.5 py-px align-[1px] text-xs text-ember">
-                    {r.tag}
-                  </span>
-                )}
-                {r.params.map((p, j) => (
-                  <span key={j} className="text-ash-400">
-                    <span className="mx-2 text-hint">·</span>
-                    {p}
-                  </span>
-                ))}
-                {r.error && (
-                  <span className="text-fail">
-                    <span className="mx-2">·</span>读取失败:{r.error}
-                  </span>
-                )}
+              <div className="flex min-w-0 items-baseline gap-3">
+                <div className="selectable min-w-0 flex-1 leading-relaxed">
+                  <span className="text-[14.5px] font-semibold text-ink">{r.main}</span>
+                  {r.tag && (
+                    <span className="ml-2 rounded border border-ember/50 px-1.5 py-px align-[1px] text-xs text-ember">
+                      {r.tag}
+                    </span>
+                  )}
+                  {r.params.map((p, j) => (
+                    <span key={j} className="text-ash-400">
+                      <span className="mx-2 text-hint">·</span>
+                      {p}
+                    </span>
+                  ))}
+                  {r.error && (
+                    <span className="text-fail">
+                      <span className="mx-2">·</span>读取失败:{r.error}
+                    </span>
+                  )}
+                </div>
+                {/* 驱动按钮放行尾,不挤主信息 */}
+                {r.driverVendor && <DriverButton vendor={r.driverVendor} />}
               </div>
             </li>
           );

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { HardwareInfo } from "../lib/api";
 import { api } from "../lib/api";
 import { copyText } from "../lib/clipboard";
+import { errText } from "../lib/format";
 import { IconCheck, IconCopy } from "./Icons";
 import { useToast } from "./Toast";
 
@@ -21,7 +22,7 @@ export default function CopyAllButton({ info }: { info: HardwareInfo }) {
         toast({ text: "复制失败,剪贴板不可用", tone: "error" });
       }
     } catch (e) {
-      toast({ text: `生成配置单失败:${String(e)}`, tone: "error" });
+      toast({ text: `生成配置单失败:${errText(e)}`, tone: "error" });
     }
   }
 

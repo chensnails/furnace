@@ -1,9 +1,8 @@
 import { useState } from "react";
 import type { BenchRecord } from "../lib/api";
 import { CATEGORY_NAMES } from "../lib/api";
-import { UNKNOWN, fmtDate, fmtNumber } from "../lib/format";
-import { headline } from "../lib/metrics";
-import { BENCH_ORDER } from "../components/BenchOptionsPanel";
+import { UNKNOWN, errText, fmtDate, fmtNumber } from "../lib/format";
+import { BENCH_ORDER, headline, headlineLabel } from "../lib/metrics";
 import CompareView from "../components/CompareView";
 import { IconArrowLeft, IconCheck, IconTrash } from "../components/Icons";
 import { useToast } from "../components/Toast";
@@ -17,9 +16,7 @@ interface Props {
   onGoHome: () => void;
 }
 
-// 四列代表值:处理器多核整数 / 内存读取 / 硬盘顺序读 / 显卡 3D 渲染
-const HEADLINE_LABEL = { cpu: "多核整数", memory: "读取", disk: "顺序读", gpu: "3D 渲染" } as const;
-
+// 四列代表值(metrics.HEADLINE):处理器多核整数 / 内存读取 / 硬盘顺序读 / 显卡 3D 渲染
 const GRID = "grid grid-cols-[28px_minmax(0,1fr)_repeat(4,92px)_100px] items-center gap-3";
 
 export default function HistoryPage({ records, error, onReload, onOpen, onDelete, onGoHome }: Props) {
@@ -27,6 +24,7 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
   const [selected, setSelected] = useState<string[]>([]);
   const [comparing, setComparing] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const list = records ?? [];
   const picked = list.filter((r) => selected.includes(r.id));
@@ -40,13 +38,17 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
   }
 
   async function remove(id: string) {
+    setDeleting(true);
     try {
       await onDelete(id);
       setSelected((s) => s.filter((x) => x !== id));
       toast({ text: "已删除这条记录" });
     } catch (e) {
-      toast({ text: `删除失败:${String(e)}`, tone: "error" });
+      // 后端的错误信息已经以"删除失败"开头,别再叠一层
+      const msg = errText(e);
+      toast({ text: msg.startsWith("删除失败") ? msg : `删除失败:${msg}`, tone: "error" });
     } finally {
+      setDeleting(false);
       setConfirmId(null);
     }
   }
@@ -121,7 +123,7 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
               <span key={c} className="text-right leading-tight">
                 {CATEGORY_NAMES[c]}
                 <br />
-                <span className="text-hint">{HEADLINE_LABEL[c]}</span>
+                <span className="text-hint">{headlineLabel(c)}</span>
               </span>
             ))}
             <span />
@@ -155,8 +157,10 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                 {BENCH_ORDER.map((c) => {
                   const sub = headline(r, c);
                   const skipped = r.categories.find((x) => x.category === c)?.skipped;
+                  // 中途跳过但代表项测到了:数值照常显示,悬停说明是部分完成
+                  const tip = sub ? (skipped ? `${sub.name}(部分完成,已跳过:${skipped})` : sub.name) : (skipped ?? "没测");
                   return (
-                    <span key={c} className="num min-w-0 truncate text-right leading-tight" title={sub?.name ?? skipped ?? "没测"}>
+                    <span key={c} className="num min-w-0 truncate text-right leading-tight" title={tip}>
                       {sub ? (
                         <>
                           <span className="font-semibold text-ember">{fmtNumber(sub.value)}</span>
@@ -173,14 +177,16 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                   {confirming ? (
                     <div className="flex items-center gap-1">
                       <button
-                        className="rounded bg-fail/90 px-2 py-0.5 text-xs font-semibold text-ash-950 hover:bg-fail"
+                        className="rounded bg-fail/90 px-2 py-0.5 text-xs font-semibold text-ash-950 hover:bg-fail disabled:cursor-wait disabled:opacity-60"
                         onClick={() => remove(r.id)}
+                        disabled={deleting}
                       >
                         确认删除
                       </button>
                       <button
-                        className="px-1 text-xs text-ash-400 hover:text-ink"
+                        className="px-1 text-xs text-ash-400 hover:text-ink disabled:opacity-60"
                         onClick={() => setConfirmId(null)}
+                        disabled={deleting}
                       >
                         取消
                       </button>

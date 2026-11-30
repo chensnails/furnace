@@ -1,6 +1,7 @@
 import type { Category, GpuAdapter, Volume } from "../lib/api";
 import { CATEGORY_NAMES } from "../lib/api";
 import { fmtDecimal } from "../lib/format";
+import { BENCH_ORDER } from "../lib/metrics";
 import { IconCheck } from "./Icons";
 
 export interface UiBenchOptions {
@@ -9,9 +10,6 @@ export interface UiBenchOptions {
   sizeMb: number;
   gpuIndex: number | null;
 }
-
-/** 跑分顺序固定:处理器 → 内存 → 硬盘 → 显卡 */
-export const BENCH_ORDER: Category[] = ["cpu", "memory", "disk", "gpu"];
 
 export const SIZES = [
   { mb: 256, label: "256 MB" },
