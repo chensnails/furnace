@@ -17,7 +17,10 @@ pub use runner::{Cancelled, run};
 
 /// 测试方法版本。改了任何一项的测试负载或计时口径就加一,
 /// 新旧版本测出来的数不能直接比,界面对比时会提示。
-pub const BENCH_VERSION: u32 = 1;
+///
+/// - 2:显卡渲染改正背面剔除方向(原来剔掉的是朝相机的面);显卡计算着色器四个分量都带线程号;
+///   显卡每批的量按速度自适应;硬盘 4K 随机每一轮换一串偏移
+pub const BENCH_VERSION: u32 = 2;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -54,7 +54,8 @@ pub fn best_cpu_set() -> Option<u32> {
     let base = buf.as_ptr().cast::<u8>();
     let mut best: Option<(Rank, u32)> = None;
     let mut offset = 0usize;
-    while offset + 8 <= len as usize {
+    // 剩下的字节放得下一整个结构体才读,不然最后一条会读出界
+    while offset + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= len as usize {
         let entry = unsafe { &*base.add(offset).cast::<SYSTEM_CPU_SET_INFORMATION>() };
         if entry.Size == 0 {
             break;

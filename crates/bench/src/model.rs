@@ -123,6 +123,27 @@ pub struct CategoryResult {
     pub detail: Option<String>,
 }
 
+impl CategoryResult {
+    /// 空结果,各项测试往里放子项
+    pub fn new(category: Category) -> Self {
+        Self {
+            category,
+            name: category.name().into(),
+            subtests: Vec::new(),
+            skipped: None,
+            detail: None,
+        }
+    }
+
+    /// 整项跳过,一个子项都没测
+    pub fn skipped(category: Category, reason: impl Into<String>) -> Self {
+        Self {
+            skipped: Some(reason.into()),
+            ..Self::new(category)
+        }
+    }
+}
+
 /// 跑分进度,通过回调推给界面 / 命令行
 #[derive(Serialize, Clone, Debug)]
 pub struct Progress {

@@ -6,11 +6,10 @@
 //! 单核用 1 个线程,多核每个逻辑处理器一个线程,统计每秒完成多少个单元。
 //! 每个单元不到 1 毫秒,取消能立即生效。算法都手写,保证不同机器上跑的是同一份代码。
 
-use crate::runner::{Reporter, SubSpec, measure};
+use crate::runner::{self, Abort, Reporter, SubSpec, measure, parallel_rate};
 use crate::{CancelToken, Category, CategoryResult, Timing};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const SUBTESTS: [SubSpec; 4] = [
     SubSpec {
@@ -45,25 +44,20 @@ pub fn run(
     rep: &mut Reporter<'_>,
 ) -> Result<CategoryResult, crate::Cancelled> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let mut subtests = Vec::new();
-    for (i, spec) in SUBTESTS.iter().enumerate() {
-        let is_int = i < 2;
-        let n = if i % 2 == 0 { 1 } else { threads };
-        subtests.push(measure(*spec, timing, cancel, rep, |d| {
-            Ok(if is_int {
-                rate::<IntWork>(n, d, cancel)
-            } else {
-                rate::<FloatWork>(n, d, cancel)
-            })
-        })?);
-    }
-    cancel.check()?;
-    Ok(CategoryResult {
-        category: Category::Cpu,
-        name: Category::Cpu.name().into(),
-        subtests,
-        skipped: None,
-        detail: Some(format!("多核测试使用 {threads} 个线程")),
+    runner::category(Category::Cpu, |r| {
+        r.detail = Some(format!("多核测试使用 {threads} 个线程"));
+        for (i, spec) in SUBTESTS.iter().enumerate() {
+            let is_int = i < 2;
+            let n = if i % 2 == 0 { 1 } else { threads };
+            r.subtests.push(measure(*spec, timing, cancel, rep, |d| {
+                if is_int {
+                    rate::<IntWork>(n, d, cancel)
+                } else {
+                    rate::<FloatWork>(n, d, cancel)
+                }
+            })?);
+        }
+        Ok(())
     })
 }
 
@@ -74,30 +68,23 @@ trait Work {
     fn unit(&mut self) -> u64;
 }
 
-/// `threads` 个线程各自跑到截止时间,返回每秒完成的单元数。被取消时返回已有的速率,调用方会再查取消。
-fn rate<W: Work>(threads: usize, duration: Duration, cancel: &CancelToken) -> f64 {
-    let done = AtomicU64::new(0);
-    let start = Instant::now();
-    let deadline = start + duration;
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
-                if threads == 1 {
-                    crate::affinity::pin_current_thread_to_best_core();
-                }
-                let mut w = W::new();
-                let mut count = 0u64;
-                let mut check = 0u64;
-                while Instant::now() < deadline && !cancel.is_cancelled() {
-                    check = check.wrapping_add(w.unit());
-                    count += 1;
-                }
-                black_box(check);
-                done.fetch_add(count, Ordering::Relaxed);
-            });
-        }
-    });
-    done.load(Ordering::Relaxed) as f64 / start.elapsed().as_secs_f64()
+/// `threads` 个线程各自跑到截止时间,返回每秒完成的单元数
+fn rate<W: Work>(threads: usize, duration: Duration, cancel: &CancelToken) -> Result<f64, Abort> {
+    parallel_rate(
+        vec![(); threads],
+        duration,
+        cancel,
+        |()| {
+            if threads == 1 {
+                crate::affinity::pin_current_thread_to_best_core();
+            }
+            Ok(W::new())
+        },
+        |w| {
+            black_box(w.unit());
+            Ok(1)
+        },
+    )
 }
 
 // ---------------------------------------------------------------- 整数
