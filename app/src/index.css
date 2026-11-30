@@ -4,13 +4,16 @@
 @theme {
   --color-ember: #ff6a1a;
   --color-ember-deep: #c2410c;
+  /* 底色和层次:页面 < 卡片 < 悬停/选中;ash-800 往上只给边框、分隔线、进度条底槽用,不给文字 */
   --color-ash-950: #0f0d0c;
-  --color-ash-900: #181412;
-  --color-ash-850: #1e1916;
-  --color-ash-800: #241e1b;
-  --color-ash-700: #3a302b;
-  --color-ash-600: #554841;
-  --color-ash-400: #9a8f88;
+  --color-ash-900: #1c1715;
+  --color-ash-850: #262019;
+  --color-ash-800: #3a302b;
+  --color-ash-700: #4d413a;
+  --color-ash-600: #63554d;
+  /* 文字三档:主文字 ink、次要(标签/说明)ash-400、提示 hint */
+  --color-ash-400: #c9bfb8;
+  --color-hint: #a39890;
   --color-ink: #f5efe9;
 
   /* 炉温色带:暗炉 → 炉火 → 白热;进度条按它升温,heat-3 当次强调色 */
@@ -42,7 +45,7 @@ body {
   background: var(--color-ash-950);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 14px;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   overflow: hidden;
@@ -73,12 +76,12 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-ash-700);
+  background: var(--color-ash-600);
   border-radius: 5px;
   border: 2px solid var(--color-ash-950);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-ash-600);
+  background: var(--color-ash-400);
 }
 
 /* 炉膛底光:静态渐变,不动 */

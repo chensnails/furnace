@@ -33,7 +33,7 @@ interface Props {
 }
 
 function Label({ children }: { children: string }) {
-  return <div className="mb-2 text-[11px] tracking-[0.2em] text-ash-400">{children}</div>;
+  return <div className="mb-2 text-xs tracking-[0.2em] text-ash-400">{children}</div>;
 }
 
 export default function BenchOptionsPanel({ value, onChange, disks, gpus, loadError }: Props) {
@@ -75,7 +75,7 @@ export default function BenchOptionsPanel({ value, onChange, disks, gpus, loadEr
         {value.categories.length === 0 && <p className="mt-2 text-xs text-warn">至少选一项</p>}
       </div>
 
-      <div className={has("disk") ? "" : "pointer-events-none opacity-40"}>
+      <div className={has("disk") ? "" : "pointer-events-none opacity-75"}>
         <Label>硬盘测试</Label>
         {loadError && <p className="text-xs text-fail">{loadError}</p>}
         {disks == null && !loadError && <p className="text-xs text-ash-400">正在读取分区…</p>}

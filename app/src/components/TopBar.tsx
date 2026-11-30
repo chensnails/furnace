@@ -31,9 +31,9 @@ export default function TopBar({ active, locked, onNavigate }: Props) {
               disabled={locked}
               onClick={() => onNavigate(t.key)}
               aria-current={on ? "page" : undefined}
-              className={`relative px-3 text-[13px] transition-colors disabled:cursor-not-allowed ${
-                on ? "text-ink" : "text-ash-400 hover:text-ink disabled:hover:text-ash-400"
-              } ${locked && !on ? "opacity-40" : ""}`}
+              className={`relative px-3 text-[14px] transition-colors disabled:cursor-not-allowed ${
+                on ? "text-ink" : locked ? "text-hint" : "text-ash-400 hover:text-ink"
+              }`}
             >
               {t.label}
               {/* 当前页底下一道炉火色 */}
@@ -45,7 +45,7 @@ export default function TopBar({ active, locked, onNavigate }: Props) {
           );
         })}
       </nav>
-      {locked && <span className="ml-auto text-xs text-ash-400">跑分中,完成或取消后才能切换页面</span>}
+      {locked && <span className="ml-auto text-[13px] text-ash-400">跑分中,完成或取消后才能切换页面</span>}
     </header>
   );
 }

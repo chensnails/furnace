@@ -83,7 +83,7 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
             {selected.length === 0 ? "勾选两条可以对比" : `已选 ${selected.length} / 2`}
           </span>
           <button
-            className="rounded border border-ash-700 px-3 py-1.5 text-xs transition-colors hover:border-ember hover:text-ember disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-ash-700 disabled:hover:text-ink"
+            className="rounded border border-ash-700 px-3 py-1.5 text-[13px] transition-colors hover:border-ember hover:text-ember disabled:cursor-not-allowed disabled:text-hint disabled:hover:border-ash-700 disabled:hover:text-hint"
             disabled={picked.length !== 2}
             onClick={() => setComparing(true)}
           >
@@ -114,14 +114,14 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
 
       {list.length > 0 && (
         <div className="overflow-hidden rounded-md border border-ash-800">
-          <div className={`${GRID} bg-ash-900 px-3 py-2 text-[11px] text-ash-400`}>
+          <div className={`${GRID} bg-ash-900 px-3 py-2 text-[13px] text-ash-400`}>
             <span />
             <span>时间 / 配置</span>
             {BENCH_ORDER.map((c) => (
               <span key={c} className="text-right leading-tight">
                 {CATEGORY_NAMES[c]}
                 <br />
-                <span className="text-ash-600">{HEADLINE_LABEL[c]}</span>
+                <span className="text-hint">{HEADLINE_LABEL[c]}</span>
               </span>
             ))}
             <span />
@@ -161,10 +161,10 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                         <>
                           <span className="font-semibold text-ember">{fmtNumber(sub.value)}</span>
                           <br />
-                          <span className="text-[11px] text-ash-400">{sub.unit}</span>
+                          <span className="text-xs text-ash-400">{sub.unit}</span>
                         </>
                       ) : (
-                        <span className="text-xs text-ash-600">{skipped ? "跳过" : "—"}</span>
+                        <span className="text-xs text-hint">{skipped ? "跳过" : "—"}</span>
                       )}
                     </span>
                   );
@@ -173,13 +173,13 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                   {confirming ? (
                     <div className="flex items-center gap-1">
                       <button
-                        className="rounded bg-fail/90 px-2 py-0.5 text-[11px] font-semibold text-ash-950 hover:bg-fail"
+                        className="rounded bg-fail/90 px-2 py-0.5 text-xs font-semibold text-ash-950 hover:bg-fail"
                         onClick={() => remove(r.id)}
                       >
                         确认删除
                       </button>
                       <button
-                        className="px-1 text-[11px] text-ash-400 hover:text-ink"
+                        className="px-1 text-xs text-ash-400 hover:text-ink"
                         onClick={() => setConfirmId(null)}
                       >
                         取消
@@ -187,7 +187,7 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                     </div>
                   ) : (
                     <button
-                      className="flex items-center gap-1 text-[11px] text-ash-600 hover:text-fail"
+                      className="flex items-center gap-1 text-xs text-hint hover:text-fail"
                       onClick={() => setConfirmId(r.id)}
                       aria-label="删除这条记录"
                     >

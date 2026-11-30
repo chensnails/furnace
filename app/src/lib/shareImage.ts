@@ -12,11 +12,11 @@ const SANS = `"Segoe UI", "Microsoft YaHei", sans-serif`;
 const NUM = `Bahnschrift, "Segoe UI", "Microsoft YaHei", sans-serif`;
 
 const C_BG = "#0f0d0c";
-const C_PANEL = "#181412";
-const C_LINE = "#2c2420";
+const C_PANEL = "#1c1715";
+const C_LINE = "#3a302b";
 const C_INK = "#f5efe9";
-const C_DIM = "#9a8f88";
-const C_FAINT = "#6f645d";
+const C_DIM = "#c9bfb8";
+const C_FAINT = "#a39890";
 const C_EMBER = "#ff6a1a";
 
 /** 超宽就截断加省略号 */

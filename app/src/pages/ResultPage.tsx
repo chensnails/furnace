@@ -116,13 +116,13 @@ export default function ResultPage({ record, back }: Props) {
           <CategoryBlock key={c.category} result={c} />
         ))}
       </div>
-      <p className="text-xs text-ash-600">
+      <p className="text-xs text-hint">
         每项是 3 轮的中位数。各项单位不同,不折算、不相加;和别的电脑比,就拿同一项的数值直接比。
       </p>
 
       {/* 配置摘要 */}
       <section className="rounded-md border border-ash-800 px-4 py-3">
-        <div className="mb-2 text-[11px] tracking-[0.25em] text-ash-400">测试时的配置</div>
+        <div className="mb-2 text-xs tracking-[0.25em] text-ash-400">测试时的配置</div>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-1.5">
           {machine.map(([k, v]) => (
             <div key={k} className="flex min-w-0 gap-3">

@@ -8,6 +8,8 @@ import {
   fmtCoresThreads,
   fmtDecimal,
   fmtInch,
+  fmtLink,
+  fmtMbps,
   fmtMhz,
   fmtMts,
   fmtResolution,
@@ -28,7 +30,18 @@ export interface Group {
   rows: Row[];
 }
 
-export type SectionKey = "cpu" | "board" | "memory" | "gpu" | "disk" | "display" | "os" | "battery";
+export type SectionKey =
+  | "computer"
+  | "cpu"
+  | "board"
+  | "memory"
+  | "gpu"
+  | "disk"
+  | "display"
+  | "net"
+  | "audio"
+  | "os"
+  | "battery";
 
 export interface Section {
   key: SectionKey;
@@ -178,6 +191,31 @@ export function buildSections(info: HardwareInfo): Section[] {
       })),
     },
     {
+      key: "net",
+      title: "网卡",
+      errors: errorsOf("网卡"),
+      empty: info.network.length === 0 ? "没有读到网卡" : undefined,
+      groups: info.network.map((n) => ({
+        title: orUnknown(n.name),
+        badge: n.connected ? "已连接" : undefined,
+        rows: [
+          row("名称", n.name),
+          row("状态", fmtLink(n.connected, null)),
+          row("速率", n.connected ? mapOr(n.speed_mbps, fmtMbps) : "未连接"),
+        ],
+      })),
+    },
+    {
+      key: "audio",
+      title: "声卡",
+      errors: errorsOf("声卡"),
+      empty: info.audio.length === 0 ? "没有读到声卡" : undefined,
+      groups:
+        info.audio.length === 0
+          ? []
+          : [{ rows: info.audio.map((a, i) => row(info.audio.length > 1 ? `声卡 ${i + 1}` : "名称", a.name)) }],
+    },
+    {
       key: "os",
       title: "系统",
       errors: errorsOf("系统"),
@@ -194,6 +232,17 @@ export function buildSections(info: HardwareInfo): Section[] {
       ],
     },
   ];
+
+  // 整机型号只有品牌机、笔记本才有,放最前面
+  const pc = info.computer;
+  if (pc != null) {
+    sections.unshift({
+      key: "computer",
+      title: "整机",
+      errors: errorsOf("整机"),
+      groups: [{ rows: [row("厂商", pc.manufacturer), row("型号", pc.model)] }],
+    });
+  }
 
   const batteryErrors = errorsOf("电池");
   sections.push({

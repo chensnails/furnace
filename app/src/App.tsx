@@ -110,6 +110,7 @@ function Shell() {
             setOpts={setOpts}
             onStart={startBench}
             onOpenResult={(record) => setPage({ name: "result", record, from: "home" })}
+            onOpenDetail={() => navigate("detail")}
           />
         )}
         {page.name === "detail" && <DetailPage info={info} infoError={infoError} onRetryInfo={loadInfo} />}
@@ -158,7 +159,7 @@ function Shell() {
           />
         )}
       </main>
-      <footer className="flex h-7 shrink-0 items-center border-t border-ash-800 bg-ash-950 px-6 text-[11px] text-ash-600">
+      <footer className="flex h-7 shrink-0 items-center border-t border-ash-800 bg-ash-950 px-6 text-xs text-hint">
         开源 · 无广告 · 不联网 · 与鲁大师及其公司无关
       </footer>
     </div>

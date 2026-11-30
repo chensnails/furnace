@@ -1,10 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { HardwareInfo } from "../lib/api";
-import { api } from "../lib/api";
 import { copyText } from "../lib/clipboard";
-import { buildSections, rowCopyText, type Row, type SectionKey } from "../lib/hardwareRows";
+import { buildSections, rowCopyText, type Row, type Section, type SectionKey } from "../lib/hardwareRows";
+import CopyAllButton from "../components/CopyAllButton";
 import { IconAlert, IconCheck, IconCopy } from "../components/Icons";
-import { useToast } from "../components/Toast";
 
 interface Props {
   info: HardwareInfo | null;
@@ -12,27 +11,36 @@ interface Props {
   onRetryInfo: () => void;
 }
 
+/** 配置详情:所有分类从上往下排在一页里,左边分类点了跳过去,滚动时跟着高亮 */
 export default function DetailPage({ info, infoError, onRetryInfo }: Props) {
-  const toast = useToast();
   const sections = useMemo(() => (info ? buildSections(info) : []), [info]);
-  const [active, setActive] = useState<SectionKey>("cpu");
-  const [copiedAll, setCopiedAll] = useState(false);
-  const sec = sections.find((s) => s.key === active);
+  const [active, setActive] = useState<SectionKey | null>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const refs = useRef(new Map<SectionKey, HTMLElement>());
+  const current = active ?? sections[0]?.key;
 
-  async function copyAll() {
-    if (!info) return;
-    try {
-      const text = await api.hardwareText(info);
-      if (await copyText(text)) {
-        setCopiedAll(true);
-        window.setTimeout(() => setCopiedAll(false), 1500);
-        toast({ text: "已复制全部配置,可以直接粘贴" });
-      } else {
-        toast({ text: "复制失败,剪贴板不可用", tone: "error" });
-      }
-    } catch (e) {
-      toast({ text: `生成配置单失败:${String(e)}`, tone: "error" });
+  function jump(key: SectionKey) {
+    setActive(key);
+    const el = refs.current.get(key);
+    const box = scroller.current;
+    // 滚动区是 relative,分类块的 offsetTop 就是相对它的
+    if (el && box) box.scrollTop = el.offsetTop;
+  }
+
+  function onScroll() {
+    const box = scroller.current;
+    if (!box) return;
+    // 滚到底时高亮最后一个,否则取顶部已经越过的最后一个分类
+    if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) {
+      setActive(sections[sections.length - 1]?.key ?? null);
+      return;
     }
+    let hit = sections[0]?.key ?? null;
+    for (const s of sections) {
+      const el = refs.current.get(s.key);
+      if (el && el.offsetTop <= box.scrollTop + 24) hit = s.key;
+    }
+    setActive(hit);
   }
 
   if (!info) {
@@ -53,32 +61,32 @@ export default function DetailPage({ info, infoError, onRetryInfo }: Props) {
   }
 
   return (
-    <div className="page-in mx-auto flex h-full w-full max-w-[1120px] min-h-0 gap-6 px-6 pt-5 pb-3">
+    <div className="page-in mx-auto flex h-full w-full max-w-[1120px] min-h-0 gap-5 px-6 pt-4 pb-3">
       {/* 分类 */}
-      <nav className="flex w-[148px] shrink-0 flex-col gap-0.5" aria-label="配置分类">
+      <nav className="flex w-[132px] shrink-0 flex-col gap-0.5 overflow-y-auto" aria-label="配置分类">
         {sections.map((s) => {
-          const on = s.key === active;
+          const on = s.key === current;
           return (
             <button
               key={s.key}
-              onClick={() => setActive(s.key)}
+              onClick={() => jump(s.key)}
               aria-current={on ? "true" : undefined}
-              className={`relative flex items-center rounded px-3 py-2 text-left transition-colors ${
+              className={`relative flex items-center rounded px-3 py-[7px] text-left transition-colors ${
                 on ? "bg-ash-850 text-ink" : "text-ash-400 hover:bg-ash-900 hover:text-ink"
               }`}
             >
               <span
-                className={`absolute top-2 bottom-2 left-0 w-[2px] rounded ${on ? "bg-ember" : "bg-transparent"}`}
+                className={`absolute top-2 bottom-2 left-0 w-[3px] rounded ${on ? "bg-ember" : "bg-transparent"}`}
               />
               {s.title}
-              {s.errors.length > 0 && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-fail" title="读取失败" />}
+              {s.errors.length > 0 && <span className="ml-auto h-2 w-2 rounded-full bg-fail" title="读取失败" />}
               {s.groups.length > 1 && s.errors.length === 0 && (
-                <span className="num ml-auto text-xs text-ash-600">{countOf(s.key, s.groups.length)}</span>
+                <span className="num ml-auto text-xs text-hint">{countOf(s.key, s.groups.length)}</span>
               )}
             </button>
           );
         })}
-        <div className="mt-auto pt-4 text-[11px] leading-relaxed text-ash-600">
+        <div className="mt-auto pt-3 text-xs leading-relaxed text-hint">
           采集于 <span className="num">{info.collected_at}</span>
           <br />
           用时 <span className="num">{info.elapsed_ms}</span> ms
@@ -88,53 +96,66 @@ export default function DetailPage({ info, infoError, onRetryInfo }: Props) {
       {/* 表格 */}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="mb-3 flex items-center gap-3">
-          <h2 className="text-[18px] font-semibold">{sec?.title}</h2>
-          <button
-            onClick={copyAll}
-            className="ml-auto flex items-center gap-1.5 rounded border border-ash-700 px-3 py-1.5 text-xs transition-colors hover:border-ember hover:text-ember"
-          >
-            {copiedAll ? <IconCheck className="h-3.5 w-3.5" /> : <IconCopy className="h-3.5 w-3.5" />}
-            {copiedAll ? "已复制" : "一键复制全部配置"}
-          </button>
+          <h2 className="text-[18px] font-semibold">配置详情</h2>
+          <span className="text-[13px] text-ash-400">每行右边可以单独复制</span>
+          <span className="ml-auto" />
+          <CopyAllButton info={info} />
         </div>
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
-          {sec && sec.errors.length > 0 && (
-            <div className="mb-3 flex items-start gap-2 rounded border border-fail/40 bg-fail/5 px-3 py-2 text-[13px]">
-              <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-fail" />
-              <div className="min-w-0">
-                {sec.errors.map((e) => (
-                  <div key={e}>读取失败:{e}</div>
-                ))}
-              </div>
-            </div>
-          )}
-          {sec?.empty && (
-            <div className="rounded border border-ash-800 bg-ash-900 px-4 py-6 text-center text-ash-400">
-              {sec.empty}
-            </div>
-          )}
-          {sec?.groups.map((g, gi) => (
-            <div key={gi} className="mb-4">
-              {g.title && (
-                <div className="mb-1 flex items-center gap-2 px-1">
-                  <span className="min-w-0 truncate font-semibold text-heat-3">{g.title}</span>
-                  {g.badge && (
-                    <span className="num shrink-0 rounded border border-ember/40 px-1.5 text-[11px] text-ember">
-                      {g.badge}
-                    </span>
-                  )}
-                </div>
-              )}
-              <div className="overflow-hidden rounded border border-ash-800">
-                {g.rows.map((r, ri) => (
-                  <InfoRow key={r.label + ri} row={r} odd={ri % 2 === 1} />
-                ))}
-              </div>
-            </div>
+        <div ref={scroller} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto pr-2">
+          {sections.map((s) => (
+            <SectionBlock
+              key={s.key}
+              section={s}
+              refCb={(el) => {
+                if (el) refs.current.set(s.key, el);
+                else refs.current.delete(s.key);
+              }}
+            />
           ))}
         </div>
       </div>
     </div>
+  );
+}
+
+function SectionBlock({ section: s, refCb }: { section: Section; refCb: (el: HTMLElement | null) => void }) {
+  return (
+    <section ref={refCb} className="mb-5">
+      <h3 className="mb-2 flex items-center gap-2 text-[16px] font-semibold">
+        <span className="h-4 w-[3px] rounded bg-ember" />
+        {s.title}
+      </h3>
+      {s.errors.length > 0 && (
+        <div className="mb-2 flex items-start gap-2 rounded border border-fail/50 bg-fail/10 px-3 py-2">
+          <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-fail" />
+          <div className="min-w-0">
+            {s.errors.map((e) => (
+              <div key={e}>读取失败:{e}</div>
+            ))}
+          </div>
+        </div>
+      )}
+      {s.empty && (
+        <div className="rounded border border-ash-800 bg-ash-900 px-4 py-3 text-ash-400">{s.empty}</div>
+      )}
+      {s.groups.map((g, gi) => (
+        <div key={gi} className="mb-3 last:mb-0">
+          {g.title && (
+            <div className="mb-1 flex items-center gap-2 px-1">
+              <span className="min-w-0 truncate font-semibold text-heat-3">{g.title}</span>
+              {g.badge && (
+                <span className="num shrink-0 rounded border border-ember/50 px-1.5 text-xs text-ember">{g.badge}</span>
+              )}
+            </div>
+          )}
+          <div className="overflow-hidden rounded border border-ash-800 bg-ash-900">
+            {g.rows.map((r, ri) => (
+              <InfoRow key={r.label + ri} row={r} first={ri === 0} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -143,7 +164,7 @@ function countOf(key: SectionKey, groups: number): number {
   return key === "memory" ? groups - 1 : groups;
 }
 
-function InfoRow({ row, odd }: { row: Row; odd: boolean }) {
+function InfoRow({ row, first }: { row: Row; first: boolean }) {
   const [copied, setCopied] = useState(false);
   const lines = row.value.split("\n");
   async function copy() {
@@ -154,12 +175,12 @@ function InfoRow({ row, odd }: { row: Row; odd: boolean }) {
   }
   return (
     <div
-      className={`group grid grid-cols-[112px_minmax(0,1fr)_auto] items-start gap-3 px-3 py-2 ${
-        odd ? "bg-ash-900" : "bg-ash-950/60"
+      className={`grid grid-cols-[112px_minmax(0,1fr)_auto] items-start gap-3 px-3 py-[7px] transition-colors hover:bg-ash-850 ${
+        first ? "" : "border-t border-ash-800/70"
       }`}
     >
-      <div className="pt-px text-ash-400">{row.label}</div>
-      <div className={`selectable min-w-0 break-words ${row.value === "未知" ? "text-ash-600" : ""}`}>
+      <div className="pt-px text-[13px] text-ash-400">{row.label}</div>
+      <div className={`selectable min-w-0 break-words ${row.value === "未知" ? "text-hint" : "text-ink"}`}>
         {lines.map((l, i) => (
           <div key={i}>{l}</div>
         ))}
@@ -167,8 +188,8 @@ function InfoRow({ row, odd }: { row: Row; odd: boolean }) {
       <button
         onClick={copy}
         aria-label={`复制${row.label}`}
-        className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
-          copied ? "text-rise" : "text-ash-600 group-hover:text-ash-400 hover:text-ember!"
+        className={`flex items-center gap-1 rounded border px-1.5 py-px text-xs transition-colors ${
+          copied ? "border-rise/50 text-rise" : "border-ash-700 text-ash-400 hover:border-ember hover:text-ember"
         }`}
       >
         {copied ? <IconCheck className="h-3.5 w-3.5" /> : <IconCopy className="h-3.5 w-3.5" />}

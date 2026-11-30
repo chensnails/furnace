@@ -115,7 +115,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
       {/* 当前阶段 + 已用时间 */}
       <div className="flex items-end gap-6">
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] tracking-[0.25em] text-ash-400">
+          <div className="text-xs tracking-[0.25em] text-ash-400">
             {failed ? "跑分中断" : `正在测试 · ${CATEGORY_NAMES[current]}`}
           </div>
           <div className="mt-1 truncate text-[24px] font-semibold">
@@ -123,7 +123,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
           </div>
         </div>
         <div className="shrink-0 text-right">
-          <div className="text-[11px] tracking-[0.25em] text-ash-400">已用时间</div>
+          <div className="text-xs tracking-[0.25em] text-ash-400">已用时间</div>
           <div className="num text-[28px] leading-none">{fmtClock(elapsed)}</div>
         </div>
       </div>
@@ -167,7 +167,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
                   ? "border-ember/60 text-ink"
                   : state === "done"
                     ? "border-ash-700 text-ash-400"
-                    : "border-ash-800 text-ash-600"
+                    : "border-ash-800 text-hint"
               }`}
             >
               <span
@@ -176,7 +176,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
                 }`}
               />
               {CATEGORY_NAMES[c]}
-              {state === "done" && <span className="text-ash-600">完成</span>}
+              {state === "done" && <span className="text-hint">完成</span>}
             </li>
           );
         })}
@@ -204,7 +204,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
       </div>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto rounded border border-ash-800">
         {done.length === 0 ? (
-          <div className="px-4 py-6 text-center text-ash-600">第一项跑完会出现在这里</div>
+          <div className="px-4 py-6 text-center text-hint">第一项跑完会出现在这里</div>
         ) : (
           <table className="w-full table-fixed border-collapse">
             <colgroup>
@@ -215,7 +215,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
             <tbody>
               {done.map((d, i) => (
                 <tr key={d.sub.id + i} className={i % 2 ? "bg-ash-900" : ""}>
-                  <td className="px-3 py-2 text-xs text-ash-400">{CATEGORY_NAMES[d.category]}</td>
+                  <td className="px-3 py-2 text-[13px] text-ash-400">{CATEGORY_NAMES[d.category]}</td>
                   <td className="truncate px-3 py-2">{d.sub.name}</td>
                   <td className="num truncate px-3 py-2 text-right">
                     <span className="text-[15px] font-semibold text-ember">{fmtNumber(d.sub.value)}</span>{" "}
@@ -230,7 +230,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
       </div>
 
       <div className="mt-3 flex items-center gap-4">
-        <p className="min-w-0 flex-1 text-xs text-ash-600">
+        <p className="min-w-0 flex-1 text-xs text-hint">
           跑分期间别操作电脑、别开别的程序。界面保持静止,不占用显卡。
         </p>
         {!failed && (

@@ -14,7 +14,7 @@ interface Props {
 /** 数值变化百分比 + 变好/变差;"越低越好"的项目数值降了算变好。|变化| < 0.5% 算持平 */
 function Delta({ x, y }: { x: SubResult | undefined; y: SubResult | undefined }) {
   const pct = x && y ? changePct(x.value, y.value) : null;
-  if (pct == null || !x) return <span className="text-ash-600">—</span>;
+  if (pct == null || !x) return <span className="text-hint">—</span>;
   if (Math.abs(pct) < 0.5) return <span className="text-ash-400">持平</span>;
   const better = x.lower_is_better ? pct < 0 : pct > 0;
   return (
@@ -26,7 +26,7 @@ function Delta({ x, y }: { x: SubResult | undefined; y: SubResult | undefined })
 }
 
 function ValueCell({ s, missing }: { s: SubResult | undefined; missing: string }) {
-  if (!s) return <td className="px-3 py-1.5 text-right text-xs text-ash-600">{missing}</td>;
+  if (!s) return <td className="px-3 py-1.5 text-right text-xs text-hint">{missing}</td>;
   return (
     <td className="num selectable truncate px-3 py-1.5 text-right">
       <span className="font-semibold">{fmtNumber(s.value)}</span>{" "}
@@ -57,16 +57,16 @@ export default function CompareView({ a, b }: Props) {
           </colgroup>
           <thead>
             <tr className="bg-ash-900 text-left align-bottom">
-              <th className="px-3 py-2 text-[11px] font-normal text-ash-400">项目</th>
+              <th className="px-3 py-2 text-[13px] font-normal text-ash-400">项目</th>
               <th className="px-3 py-2 text-right font-normal">
-                <div className="text-[11px] text-ash-400">较早</div>
+                <div className="text-xs text-ash-400">较早</div>
                 <div className="num truncate text-xs">{fmtDate(a.started_at)}</div>
               </th>
               <th className="px-3 py-2 text-right font-normal">
-                <div className="text-[11px] text-ash-400">较晚</div>
+                <div className="text-xs text-ash-400">较晚</div>
                 <div className="num truncate text-xs">{fmtDate(b.started_at)}</div>
               </th>
-              <th className="px-3 py-2 text-right text-[11px] font-normal text-ash-400">变化</th>
+              <th className="px-3 py-2 text-right text-[13px] font-normal text-ash-400">变化</th>
             </tr>
           </thead>
           <tbody>
@@ -94,7 +94,7 @@ export default function CompareView({ a, b }: Props) {
                     <tr key={`${c}-${id}`} className="border-t border-ash-800/60">
                       <td className="py-1.5 pr-3 pl-7">
                         <div className="truncate">{any.name}</div>
-                        <div className="text-[11px] text-ash-600">{betterText(any.lower_is_better)}</div>
+                        <div className="text-xs text-hint">{betterText(any.lower_is_better)}</div>
                       </td>
                       <ValueCell s={sa} missing={missA} />
                       <ValueCell s={sb} missing={missB} />
@@ -109,7 +109,7 @@ export default function CompareView({ a, b }: Props) {
           </tbody>
         </table>
       </div>
-      <p className="text-xs text-ash-600">变化按较早一次算;"越低越好"的项目(如内存延迟)数值降了算变好。</p>
+      <p className="text-xs text-hint">变化按较早一次算;"越低越好"的项目(如内存延迟)数值降了算变好。</p>
     </div>
   );
 }

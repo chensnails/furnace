@@ -76,6 +76,18 @@ export function fmtInch(v: number): string {
   return `${v.toFixed(1)} 英寸`;
 }
 
+/** 网卡速率:1000 Mbps 及以上换成 Gbps(2500 → 2.5 Gbps) */
+export function fmtMbps(v: number): string {
+  if (v < 1000) return `${v} Mbps`;
+  return `${Number((v / 1000).toFixed(2))} Gbps`;
+}
+
+/** 网卡连接状态 + 速率 */
+export function fmtLink(connected: boolean, speed: number | null): string {
+  if (!connected) return "未连接";
+  return speed != null ? `已连接 ${fmtMbps(speed)}` : "已连接";
+}
+
 export function fmtMts(v: number): string {
   return `${v} MT/s`;
 }

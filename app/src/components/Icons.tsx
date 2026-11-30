@@ -150,3 +150,67 @@ export function IconDisk({ className }: P) {
     </svg>
   );
 }
+
+export function IconBoard({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="3" y="3" width="18" height="18" rx="1.5" />
+      <rect x="7" y="7" width="6" height="6" />
+      <path d="M16 7h2M16 10h2M7 17h10M16 13h2" />
+    </svg>
+  );
+}
+
+export function IconDisplay({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="4" width="20" height="13" rx="1.5" />
+      <path d="M9 21h6M12 17v4" />
+    </svg>
+  );
+}
+
+export function IconNet({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="4" y="9" width="16" height="11" rx="1" />
+      <path d="M8 9V5h8v4M8 13v3M11 13v3M14 13v3M17 13v3" />
+    </svg>
+  );
+}
+
+export function IconAudio({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M4 9h4l5-4v14l-5-4H4z" />
+      <path d="M16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11" />
+    </svg>
+  );
+}
+
+export function IconOs({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="3" y="4" width="18" height="16" rx="1.5" />
+      <path d="M3 8h18M6 6h.01M8.5 6h.01" />
+    </svg>
+  );
+}
+
+export function IconBattery({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="7" width="18" height="10" rx="1.5" />
+      <path d="M22 11v2M6 10v4M9.5 10v4" />
+    </svg>
+  );
+}
+
+export function IconPc({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="2" y="4" width="14" height="11" rx="1" />
+      <path d="M6 19h6M9 15v4M19 4h3v16h-3z" />
+    </svg>
+  );
+}

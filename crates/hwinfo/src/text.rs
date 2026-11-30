@@ -179,7 +179,10 @@ pub fn to_text(info: &HardwareInfo) -> String {
     }
     for n in &info.network {
         let state = match (n.connected, n.speed_mbps) {
-            (true, Some(s)) if s >= 1000 && s % 1000 == 0 => format!("已连接 {} Gbps", s / 1000),
+            (true, Some(s)) if s >= 1000 && s.is_multiple_of(1000) => {
+                format!("已连接 {} Gbps", s / 1000)
+            }
+            (true, Some(s)) if s >= 1000 => format!("已连接 {:.1} Gbps", s as f64 / 1000.0),
             (true, Some(s)) => format!("已连接 {s} Mbps"),
             (true, None) => "已连接".to_string(),
             (false, _) => "未连接".to_string(),
