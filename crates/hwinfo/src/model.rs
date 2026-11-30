@@ -106,6 +106,9 @@ pub struct Disk {
     pub bus: Option<String>,
     /// `健康` / `警告` / `异常`
     pub health: Option<String>,
+    /// 这块盘上的盘符,如 `["C:", "D:"]`
+    #[serde(default)]
+    pub letters: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

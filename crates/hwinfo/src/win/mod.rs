@@ -13,6 +13,8 @@ mod util;
 use crate::{CollectError, HardwareInfo};
 use std::time::Instant;
 
+pub use util::local_time_text;
+
 type SectionResult<T> = Result<T, String>;
 
 pub fn collect() -> HardwareInfo {

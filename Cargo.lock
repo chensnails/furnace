@@ -913,8 +913,13 @@ dependencies = [
 name = "furnace-app"
 version = "0.1.0"
 dependencies = [
+ "bench",
+ "hwinfo",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
+ "windows",
 ]
 
 [[package]]

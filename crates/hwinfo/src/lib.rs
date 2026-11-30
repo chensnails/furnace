@@ -12,6 +12,18 @@ mod win;
 pub use model::*;
 pub use text::to_text;
 
+/// 当前本地时间 `YYYY-MM-DD HH:MM:SS`(非 Windows 返回空串)。
+pub fn now_text() -> String {
+    #[cfg(windows)]
+    {
+        win::local_time_text()
+    }
+    #[cfg(not(windows))]
+    {
+        String::new()
+    }
+}
+
 /// 采集本机全部硬件信息。各项并行采集,目标总耗时 < 2 秒。
 pub fn collect() -> HardwareInfo {
     #[cfg(windows)]

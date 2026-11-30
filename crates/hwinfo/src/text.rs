@@ -128,9 +128,14 @@ pub fn to_text(info: &HardwareInfo) -> String {
         line(&mut o, "型号", None);
     }
     for d in &info.disks {
+        let letters = if d.letters.is_empty() {
+            String::new()
+        } else {
+            format!("({})", d.letters.join(" "))
+        };
         let _ = writeln!(
             o,
-            "  {}:{} · {} · {} · {}",
+            "  {}{letters}:{} · {} · {} · {}",
             or_unknown(d.model.clone()),
             or_unknown(d.size_bytes.map(format_decimal)),
             or_unknown(d.media.clone()),

@@ -1,0 +1,245 @@
+// 后端接口:类型和 Rust 那边一一对应(crates/hwinfo/src/model.rs、crates/bench/src/model.rs、
+// app/src-tauri/src/commands.rs)。读不到的字段是 null,界面显示"未知"。
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+// ---------------------------------------------------------------- 硬件配置
+
+export interface Cache {
+  level: number;
+  /** 数据 / 指令 / 统一 */
+  kind: string;
+  size_kb: number;
+  count: number;
+}
+
+export interface Cpu {
+  name: string | null;
+  vendor: string | null;
+  cores: number | null;
+  threads: number | null;
+  base_mhz: number | null;
+  max_mhz: number | null;
+  caches: Cache[];
+  features: string[];
+  socket: string | null;
+}
+
+export interface Motherboard {
+  manufacturer: string | null;
+  product: string | null;
+  bios_vendor: string | null;
+  bios_version: string | null;
+  bios_date: string | null;
+}
+
+export interface MemoryModule {
+  slot: string | null;
+  capacity_bytes: number | null;
+  kind: string | null;
+  /** 标称速率 MT/s */
+  rated_mts: number | null;
+  /** 当前运行速率 MT/s */
+  configured_mts: number | null;
+  manufacturer: string | null;
+  part_number: string | null;
+}
+
+export interface Memory {
+  total_bytes: number | null;
+  /** 推测值,如"双通道" */
+  channels: string | null;
+  modules: MemoryModule[];
+}
+
+export interface Gpu {
+  name: string | null;
+  vendor: string | null;
+  vram_bytes: number | null;
+  driver_version: string | null;
+  driver_date: string | null;
+}
+
+export interface Disk {
+  model: string | null;
+  size_bytes: number | null;
+  /** SSD / HDD */
+  media: string | null;
+  /** NVMe / SATA / USB ... */
+  bus: string | null;
+  /** 健康 / 警告 / 异常 */
+  health: string | null;
+  /** 如 ["C:", "D:"] */
+  letters: string[];
+}
+
+export interface Display {
+  name: string | null;
+  manufacturer: string | null;
+  width: number | null;
+  height: number | null;
+  refresh_hz: number | null;
+  diagonal_inch: number | null;
+  primary: boolean;
+}
+
+export interface Os {
+  name: string | null;
+  display_version: string | null;
+  build: string | null;
+  install_date: string | null;
+  arch: string | null;
+}
+
+export interface Battery {
+  name: string | null;
+  design_mwh: number | null;
+  full_mwh: number | null;
+  wear_percent: number | null;
+}
+
+export interface CollectError {
+  section: string;
+  message: string;
+}
+
+export interface HardwareInfo {
+  cpu: Cpu | null;
+  motherboard: Motherboard | null;
+  memory: Memory | null;
+  gpus: Gpu[];
+  disks: Disk[];
+  displays: Display[];
+  os: Os | null;
+  /** 台式机为 null */
+  battery: Battery | null;
+  errors: CollectError[];
+  collected_at: string;
+  elapsed_ms: number;
+}
+
+// ---------------------------------------------------------------- 跑分
+
+export type Category = "cpu" | "memory" | "disk" | "gpu";
+
+export const CATEGORY_NAMES: Record<Category, string> = {
+  cpu: "处理器",
+  memory: "内存",
+  disk: "硬盘",
+  gpu: "显卡",
+};
+
+export interface BenchOptions {
+  categories: Category[];
+  /** 盘根目录,如 "D:\\";null = 系统盘 */
+  disk_dir: string | null;
+  /** 测试文件大小 MiB:256 / 1024 / 4096 */
+  disk_size_mb: number;
+  /** list_gpus_for_bench 里的 index;null = 默认独显 */
+  gpu_index: number | null;
+  quick: boolean;
+}
+
+export interface SubResult {
+  id: string;
+  name: string;
+  value: number;
+  unit: string;
+  lower_is_better: boolean;
+  rounds: number[];
+  score: number | null;
+}
+
+export interface CategoryResult {
+  category: Category;
+  name: string;
+  subtests: SubResult[];
+  score: number | null;
+  skipped: string | null;
+  detail: string | null;
+}
+
+export interface Progress {
+  category: Category;
+  stage: string;
+  /** 整体进度 0~1 */
+  fraction: number;
+  /** 刚跑完的子项 */
+  finished: SubResult | null;
+}
+
+export interface MachineSummary {
+  cpu: string | null;
+  gpu: string | null;
+  memory: string | null;
+  disk: string | null;
+  os: string | null;
+}
+
+export interface BenchRecord {
+  id: string;
+  app_version: string;
+  score_version: number;
+  started_at: string;
+  finished_at: string;
+  machine: MachineSummary;
+  categories: CategoryResult[];
+  /** 只跑了部分大项时为 null */
+  total: number | null;
+  /** 有大项被跳过,总分按其余大项算 */
+  partial: boolean;
+  warnings: string[];
+}
+
+export type BenchDone =
+  | { status: "finished"; record: BenchRecord }
+  | { status: "cancelled" }
+  | { status: "failed"; message: string };
+
+export interface Volume {
+  root: string;
+  label: string | null;
+  free_bytes: number;
+  total_bytes: number;
+  is_system: boolean;
+}
+
+export interface GpuAdapter {
+  index: number;
+  name: string;
+  /** 独立显卡 / 集成显卡 / 虚拟显卡 / 其他 */
+  kind: string;
+  discrete: boolean;
+}
+
+// ---------------------------------------------------------------- 命令
+
+export const api = {
+  getHardwareInfo: () => invoke<HardwareInfo>("get_hardware_info"),
+  /** 一键复制用的纯文本配置单 */
+  hardwareText: (info: HardwareInfo) => invoke<string>("hardware_text", { info }),
+  listDisks: () => invoke<Volume[]>("list_disks_for_bench"),
+  listGpus: () => invoke<GpuAdapter[]>("list_gpus_for_bench"),
+  /** 跑分前提示(没插电、后台占用高),约 0.5 秒 */
+  precheck: () => invoke<string[]>("precheck"),
+  startBenchmark: (options: BenchOptions) => invoke<void>("start_benchmark", { options }),
+  cancelBenchmark: () => invoke<void>("cancel_benchmark"),
+  listHistory: () => invoke<BenchRecord[]>("list_history"),
+  deleteHistory: (id: string) => invoke<void>("delete_history", { id }),
+  /** 导出到"下载"文件夹,返回文件路径 */
+  exportJson: (id: string) => invoke<string>("export_result", { id, format: "json" }),
+  /** pngBase64 可以带 "data:image/png;base64," 前缀 */
+  exportPng: (id: string, pngBase64: string) =>
+    invoke<string>("export_result", { id, format: "png", pngBase64 }),
+  /** 在资源管理器里选中文件 */
+  revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+};
+
+export function onBenchProgress(cb: (p: Progress) => void): Promise<UnlistenFn> {
+  return listen<Progress>("bench://progress", (e) => cb(e.payload));
+}
+
+export function onBenchDone(cb: (d: BenchDone) => void): Promise<UnlistenFn> {
+  return listen<BenchDone>("bench://done", (e) => cb(e.payload));
+}

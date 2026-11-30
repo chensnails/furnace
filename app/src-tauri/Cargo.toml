@@ -10,3 +10,16 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+# 历史记录存 JSON 文件
+serde_json = "1"
+hwinfo = { path = "../../crates/hwinfo" }
+bench = { path = "../../crates/bench" }
+
+[target.'cfg(windows)'.dependencies]
+# 便携版启动时检查 WebView2,没装就弹系统对话框提示
+windows = { version = "0.62", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_System_Registry",
+] }
