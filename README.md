@@ -1,40 +1,170 @@
-# 炉大师
+<p align="center">
+  <img src="app/src-tauri/icons/128x128@2x.png" width="112" alt="炉大师">
+</p>
 
-> **开源、无广告、不联网,与鲁大师及其公司无任何关系。**
+<h1 align="center">炉大师</h1>
 
-打开就能看全配置,点一下就能跑分。没有广告、没有捆绑、不联网、不装驱动。
+<p align="center">
+  <b>开源、无广告、不联网，与鲁大师及其公司无任何关系。</b>
+</p>
 
-当前状态:开发中(M0 项目骨架),还不能用。完整计划见 [PLAN.md](PLAN.md)。
+<p align="center">
+  打开就能看全配置，点一下就能跑分。<br>
+  没有广告，没有捆绑，没有弹窗，不装驱动，不要管理员权限。
+</p>
 
-## 开发
+<p align="center">
+  <img alt="Windows 10 / 11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-0f0d0c?style=flat-square&labelColor=ff6a1a">
+  <img alt="MIT" src="https://img.shields.io/badge/license-MIT-0f0d0c?style=flat-square&labelColor=ff6a1a">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-0f0d0c?style=flat-square&labelColor=ff6a1a&logo=rust&logoColor=white">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-0f0d0c?style=flat-square&labelColor=ff6a1a&logo=tauri&logoColor=white">
+  <img alt="零联网" src="https://img.shields.io/badge/%E8%81%94%E7%BD%91%E4%BB%A3%E7%A0%81-0%20%E8%A1%8C-0f0d0c?style=flat-square&labelColor=ff6a1a">
+</p>
 
-需要:Rust(stable,MSVC 工具链)、Node.js、pnpm、WebView2(Win11 自带)。
+<p align="center">
+  <a href="#下载">下载</a> ·
+  <a href="#能做什么">能做什么</a> ·
+  <a href="#为什么没有总分">为什么没有总分</a> ·
+  <a href="docs/benchmarks.md">测试方法</a> ·
+  <a href="#从源码构建">从源码构建</a>
+</p>
+
+<!-- 截图:docs/screenshots/ 下放 overview.png、detail.png、result.png、share.png 后取消注释
+<p align="center">
+  <img src="docs/screenshots/overview.png" width="49%">
+  <img src="docs/screenshots/result.png" width="49%">
+</p>
+-->
+
+---
+
+## 为什么做这个
+
+想知道一台电脑是什么配置、性能怎么样，本来是几秒钟的事。常见的做法要么装一个会弹广告、会顺手装别的软件的全家桶，要么在 CPU-Z、GPU-Z、AIDA64、CrystalDiskMark 之间来回切。
+
+炉大师只做两件事，并且把它们做干净：
+
+- **看配置**：处理器、主板、内存、显卡、硬盘、显示器、系统、电池，一屏看全，一键复制成文字发群里、发闲鱼。
+- **跑分**：处理器、内存、硬盘、显卡四项，三到五分钟跑完，每项给实测值。
+
+**永远不做**：驱动更新、垃圾清理、系统优化、开机加速、温度监控（要装内核驱动，会被杀软报毒）。
+
+## 能做什么
+
+### 配置检测
+
+| 类别 | 看得到什么 |
+|---|---|
+| 处理器 | 型号、核心 / 线程、基础 / 最大频率、L1 / L2 / L3 缓存、指令集（AVX2、AVX-512、SHA…）、插槽 |
+| 主板 | 厂商、型号、BIOS 版本和日期 |
+| 内存 | 总容量、通道（推测）、每条的容量 / 类型（DDR4 / DDR5）/ 标称速率 / **实际运行速率** / 厂商 / 型号 |
+| 显卡 | 型号、显存（按 DXGI 读，超过 4 GB 也准）、驱动版本和日期 |
+| 硬盘 | 型号、容量、SSD / HDD、接口（NVMe / SATA / USB）、健康状态、盘符 |
+| 显示器 | 型号（从 EDID 解析）、分辨率、刷新率、尺寸 |
+| 系统 | 版本、功能更新、内部版本号、安装日期 |
+| 电池 | 设计容量、满充容量、损耗 |
+
+读不到的显示"未知"，不瞎编。**序列号一律不采集**，分享图里也不会出现。全部采集约 0.1 秒。
+
+### 跑分
+
+| 大项 | 子项 | 单位 |
+|---|---|---|
+| 处理器 | 整数运算、浮点运算 × 单核 / 多核 | 次/秒 |
+| 内存 | 读取、写入、拷贝 / 延迟 | GB/s / ns |
+| 硬盘 | 顺序读写（1 MiB）、4K 随机读写（单线程 / 8 线程） | MB/s / IOPS |
+| 显卡 | 通用计算（FP32 FMA）/ 3D 渲染（1080p 离屏） | GFLOPS / FPS |
+
+- 每项预热后跑 3 轮取中位数，3 轮原始数据都留着
+- 硬盘测试绕过系统缓存，测试文件**无论怎么结束都会被删掉**（包括进程被强行结束）
+- 随时可以取消，1 秒内停下
+- 结果存在本地，可以导出 JSON、保存分享图，历史记录里任选两次逐项对比
+
+每一项具体怎么测，写在 [测试方法说明](docs/benchmarks.md) 里。
+
+## 为什么没有总分
+
+处理器是"次/秒"，内存是 GB/s，硬盘是 IOPS，显卡是 FPS。把它们各自折算成分数再按某个比例加起来，那个比例怎么定都是拍脑袋：游戏玩家觉得显卡该占一半，剪视频的觉得处理器更要紧，开发者在意硬盘。
+
+所以炉大师**只给实测值**，每一项都标明越高越好还是越低越好。和别的电脑比、和自己上次比，都逐项看涨了多少、跌了多少。
+
+## 隐私
+
+- 没有任何联网代码：没有统计、没有遥测、没有自动更新、没有广告、没有云端排行
+- 不采集序列号
+- 跑分记录只存在你自己的电脑上（安装版在 `%APPDATA%\furnace\`，便携版在程序旁边的 `data\`）
+
+唯一和网络沾边的一处：便携版在没有 WebView2 的电脑上启动时会弹窗提示，你点"确定"才会用浏览器打开微软的下载页，程序本身不发任何请求。代码都在这里，可以自己查。
+
+## 下载
+
+到 [Releases](../../releases) 下载：
+
+| 文件 | 说明 |
+|---|---|
+| `炉大师_x.y.z_x64-setup.exe` | 安装版 |
+| `炉大师-便携版-x.y.z.exe` | 便携版，单个文件，双击就用，数据存在程序旁边 |
+| `SHA256SUMS.txt` | 校验值 |
+
+**系统要求**：Windows 10 / 11 64 位。需要 Microsoft Edge WebView2 运行时：Windows 11 自带；Windows 10 上安装版会自动装，便携版检测不到会提示去微软官网下载。
+
+**"Windows 已保护你的电脑"怎么办**：炉大师没有购买代码签名证书，第一次运行时 SmartScreen 会拦一下。点 **更多信息 → 仍要运行** 即可。不放心的话，先核对校验值：
+
+```powershell
+Get-FileHash .\炉大师-便携版-x.y.z.exe -Algorithm SHA256
+```
+
+输出的值和 `SHA256SUMS.txt` 里对应那一行一致，就说明文件和这里发布的是同一个。
+
+## 命令行
+
+仓库里还有一个命令行版 `furnace-cli`，调试、批量测试用：
 
 ```
+furnace-cli info [--json]                 查看硬件配置
+furnace-cli bench [cpu memory disk gpu]   跑分(默认全部)
+    --disk D:\       硬盘测试位置
+    --size 1024      测试文件大小(MB)
+    --gpu 0          指定显卡(序号见 --list)
+    --json           结果输出 JSON
+    --list           列出可测试的硬盘和显卡
+```
+
+## 从源码构建
+
+需要：Rust（stable，MSVC 工具链）、Node.js、pnpm、Visual Studio 生成工具（C++ 桌面开发）。
+
+```powershell
 cd app
 pnpm install
-pnpm tauri dev      # 启动桌面端
+pnpm tauri dev        # 开发模式启动
+pnpm tauri build      # 打包
 ```
 
-检查:
+提交前的检查（CI 也跑这几条）：
 
-```
+```powershell
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cd app && pnpm build
+cd app; pnpm build
 ```
 
-## 目录
+### 目录
 
 | 目录 | 说明 |
 |---|---|
-| `crates/hwinfo` | 读取硬件配置,纯库 |
-| `crates/bench` | 跑分,纯库 |
-| `crates/cli` | 命令行工具 `furnace-cli` |
-| `app/src-tauri` | Tauri 后端,只做胶水 |
-| `app/src` | React 前端 |
+| [`crates/hwinfo`](crates/hwinfo) | 读取硬件配置，纯库，不依赖界面 |
+| [`crates/bench`](crates/bench) | 跑分，纯库 |
+| [`crates/cli`](crates/cli) | 命令行工具 `furnace-cli` |
+| [`app/src-tauri`](app/src-tauri) | Tauri 后端，只做胶水 |
+| [`app/src`](app/src) | 界面（React + TypeScript + Tailwind） |
+| [`docs`](docs) | 测试方法说明 |
+
+技术选型：Tauri 2 用系统自带的 WebView2 显示界面，不打包浏览器内核，安装包只有几 MB；跑分全部用 Rust 写，没有垃圾回收造成的抖动；显卡测试走 wgpu + DirectX 12。
 
 ## 许可证
 
-MIT
+[MIT](LICENSE)
+
+炉大师是独立的开源项目，与鲁大师及其公司无任何关系。
