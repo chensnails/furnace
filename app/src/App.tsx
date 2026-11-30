@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BenchOptions, BenchRecord, HardwareInfo } from "./lib/api";
 import { api } from "./lib/api";
-import TopBar, { type Tab } from "./components/TopBar";
+import SideNav, { type Tab } from "./components/SideNav";
 import { ToastProvider, useToast } from "./components/Toast";
 import { BENCH_ORDER, type UiBenchOptions } from "./components/BenchOptionsPanel";
 import HomePage from "./pages/HomePage";
@@ -9,6 +9,7 @@ import DetailPage from "./pages/DetailPage";
 import BenchPage from "./pages/BenchPage";
 import ResultPage from "./pages/ResultPage";
 import HistoryPage from "./pages/HistoryPage";
+import AboutPage from "./pages/AboutPage";
 
 type Page =
   | { name: Tab }
@@ -97,9 +98,9 @@ function Shell() {
   const latest = history?.[0] ?? null;
 
   return (
-    <div className="flex h-full flex-col">
-      <TopBar active={activeTab} locked={locked} onNavigate={navigate} />
-      <main className="forge-glow min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
+    <div className="flex h-full">
+      <SideNav active={activeTab} locked={locked} onNavigate={navigate} />
+      <main className="forge-glow min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
         {page.name === "home" && (
           <HomePage
             info={info}
@@ -158,10 +159,8 @@ function Shell() {
             onGoHome={() => navigate("home")}
           />
         )}
+        {page.name === "about" && <AboutPage />}
       </main>
-      <footer className="flex h-7 shrink-0 items-center border-t border-ash-800 bg-ash-950 px-6 text-xs text-hint">
-        开源 · 无广告 · 不联网 · 与鲁大师及其公司无关
-      </footer>
     </div>
   );
 }

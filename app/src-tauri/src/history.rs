@@ -27,6 +27,11 @@ fn dir(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// 历史记录目录(给关于页显示用;建不出来返回 None)
+pub fn dir_path(app: &AppHandle) -> Option<PathBuf> {
+    dir(app).ok()
+}
+
 fn file(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     let safe: String = id
         .chars()

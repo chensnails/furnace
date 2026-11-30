@@ -24,6 +24,9 @@ fn main() {
             commands::delete_history,
             commands::export_result,
             commands::reveal_path,
+            commands::app_info,
+            commands::open_repository,
+            commands::open_data_dir,
         ])
         .run(tauri::generate_context!())
         .expect("炉大师启动失败");

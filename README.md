@@ -5,7 +5,7 @@
 <h1 align="center">炉大师</h1>
 
 <p align="center">
-  <b>开源、无广告、不联网，与鲁大师及其公司无任何关系。</b>
+  <b>开源 · 无广告 · 不联网</b>
 </p>
 
 <p align="center">
@@ -176,5 +176,3 @@ cd app; pnpm build
 ## 许可证
 
 [MIT](LICENSE)
-
-炉大师是独立的开源项目，与鲁大师及其公司无任何关系。

@@ -247,6 +247,46 @@ pub fn export_result(
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// 关于页的版本和项目地址
+#[derive(Serialize)]
+pub struct AppInfo {
+    pub version: String,
+    pub repository: String,
+    /// 历史记录存放目录
+    pub data_dir: Option<String>,
+}
+
+#[tauri::command]
+pub fn app_info(app: AppHandle) -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        repository: env!("CARGO_PKG_REPOSITORY").into(),
+        data_dir: history::dir_path(&app).map(|p| p.to_string_lossy().into_owned()),
+    }
+}
+
+/// 用浏览器打开项目主页。只开这一个固定地址,前端传不了别的网址进来;
+/// 程序自己不发任何网络请求。
+#[tauri::command]
+pub fn open_repository() -> Result<(), String> {
+    std::process::Command::new("explorer")
+        .arg(env!("CARGO_PKG_REPOSITORY"))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// 在资源管理器里打开历史记录目录
+#[tauri::command]
+pub fn open_data_dir(app: AppHandle) -> Result<(), String> {
+    let dir = history::dir_path(&app).ok_or("找不到数据目录")?;
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// 在资源管理器里选中这个文件
 #[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {

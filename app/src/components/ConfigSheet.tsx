@@ -59,7 +59,7 @@ export default function ConfigSheet({ info, onOpenDetail }: Props) {
           return (
             <li
               key={r.key}
-              className={`${ROW} py-2.5 transition-colors hover:bg-ash-850 ${
+              className={`${ROW} py-3 transition-colors hover:bg-ash-850 ${
                 repeat ? "" : i > 0 ? "border-t border-ash-800" : ""
               }`}
             >

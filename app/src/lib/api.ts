@@ -233,6 +233,15 @@ export interface GpuAdapter {
   discrete: boolean;
 }
 
+/** 关于页用 */
+export interface AppInfo {
+  version: string;
+  /** 项目主页,如 https://github.com/eternity4719/furnace */
+  repository: string;
+  /** 历史记录存放目录 */
+  data_dir: string | null;
+}
+
 // ---------------------------------------------------------------- 命令
 
 export const api = {
@@ -254,6 +263,11 @@ export const api = {
     invoke<string>("export_result", { id, format: "png", pngBase64 }),
   /** 在资源管理器里选中文件 */
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
+  appInfo: () => invoke<AppInfo>("app_info"),
+  /** 用浏览器打开项目主页(后端写死的地址) */
+  openRepository: () => invoke<void>("open_repository"),
+  /** 在资源管理器里打开历史记录目录 */
+  openDataDir: () => invoke<void>("open_data_dir"),
 };
 
 export function onBenchProgress(cb: (p: Progress) => void): Promise<UnlistenFn> {

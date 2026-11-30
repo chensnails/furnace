@@ -214,3 +214,54 @@ export function IconPc({ className }: P) {
     </svg>
   );
 }
+
+/** 导航:总览(一张配置单) */
+export function IconOverview({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="4" y="3" width="16" height="18" rx="2" />
+      <path d="M8 8h8M8 12h8M8 16h5" />
+    </svg>
+  );
+}
+
+/** 导航:详情(分类明细) */
+export function IconDetail({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <rect x="3.5" y="4.5" width="3" height="3" rx="0.5" />
+      <rect x="3.5" y="10.5" width="3" height="3" rx="0.5" />
+      <rect x="3.5" y="16.5" width="3" height="3" rx="0.5" />
+    </svg>
+  );
+}
+
+/** 导航:历史 */
+export function IconHistory({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.5-6" />
+      <path d="M3 4v4h4M12 7.5V12l3 2" />
+    </svg>
+  );
+}
+
+/** 导航:关于 */
+export function IconInfo({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5.5M12 7.5v.01" />
+    </svg>
+  );
+}
+
+export function IconLink({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}

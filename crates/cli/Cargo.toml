@@ -4,6 +4,7 @@ description = "炉大师命令行工具,调试和测试用"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "furnace-cli"

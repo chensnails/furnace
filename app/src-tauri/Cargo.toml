@@ -4,6 +4,7 @@ description = "炉大师桌面端(Tauri 胶水层,只调用 hwinfo 和 bench)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
