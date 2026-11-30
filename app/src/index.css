@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+/* 深色底 + 炉火橙强调色;字体只用系统自带的,不打包字体文件 */
+@theme {
+  --color-ember: #ff6a1a;
+  --color-ember-deep: #c2410c;
+  --color-ash-950: #0f0d0c;
+  --color-ash-900: #181412;
+  --color-ash-800: #241e1b;
+  --color-ash-400: #9a8f88;
+  --font-sans: "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-ash-950);
+  color: #f5efe9;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}

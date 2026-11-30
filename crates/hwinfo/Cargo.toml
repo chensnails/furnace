@@ -1,0 +1,8 @@
+[package]
+name = "hwinfo"
+description = "读取本机硬件配置(纯库,不依赖 Tauri)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

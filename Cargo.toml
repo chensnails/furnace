@@ -1,0 +1,14 @@
+[workspace]
+resolver = "3"
+members = ["crates/hwinfo", "crates/bench", "crates/cli", "app/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# 发布版尽量压体积:整体 LTO + 单编译单元 + 去符号
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

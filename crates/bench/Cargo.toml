@@ -1,0 +1,8 @@
+[package]
+name = "bench"
+description = "各项跑分与计分(纯库,不依赖 Tauri)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

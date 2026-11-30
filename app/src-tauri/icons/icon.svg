@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#241e1b"/>
+      <stop offset="1" stop-color="#0f0d0c"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#c2410c"/>
+      <stop offset="0.55" stop-color="#ff6a1a"/>
+      <stop offset="1" stop-color="#ffb46b"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="220" fill="url(#bg)"/>
+  <!-- 炉膛口 -->
+  <path d="M232 820 V560 a280 280 0 0 1 560 0 V820 Z" fill="none" stroke="#3a302b" stroke-width="44" stroke-linejoin="round"/>
+  <!-- 火苗 -->
+  <path d="M512 210 C590 330 700 410 700 590 C700 710 615 800 512 800 C409 800 324 710 324 590 C324 480 390 420 430 350 C445 430 480 470 520 480 C500 390 470 300 512 210 Z" fill="url(#flame)"/>
+  <path d="M512 520 C560 590 610 630 610 690 C610 750 565 790 512 790 C459 790 414 750 414 690 C414 640 460 600 512 520 Z" fill="#ffd9a8" opacity="0.85"/>
+</svg>
