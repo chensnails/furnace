@@ -1,0 +1,22 @@
+{
+  "score_version": 1,
+  "machine": "待校准",
+  "values": {
+    "cpu.int.single": 1,
+    "cpu.int.multi": 1,
+    "cpu.float.single": 1,
+    "cpu.float.multi": 1,
+    "mem.read": 1,
+    "mem.write": 1,
+    "mem.copy": 1,
+    "mem.latency": 1,
+    "disk.seq.read": 1,
+    "disk.seq.write": 1,
+    "disk.rnd4k.read": 1,
+    "disk.rnd4k.write": 1,
+    "disk.rnd4k.read.t8": 1,
+    "disk.rnd4k.write.t8": 1,
+    "gpu.compute": 1,
+    "gpu.render": 1
+  }
+}

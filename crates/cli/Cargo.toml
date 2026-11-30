@@ -11,4 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 hwinfo = { path = "../hwinfo" }
+bench = { path = "../bench" }
 serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+# 只用来接 Ctrl+C
+windows = { version = "0.62", features = ["Win32_System_Console"] }

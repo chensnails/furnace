@@ -12,3 +12,7 @@ license = "MIT"
 lto = true
 codegen-units = 1
 strip = true
+
+# 跑分代码在调试版里也要全速跑,否则 tauri dev 下测出来的分数没意义
+[profile.dev.package.bench]
+opt-level = 3
