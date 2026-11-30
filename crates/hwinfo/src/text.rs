@@ -218,6 +218,10 @@ pub fn to_text(info: &HardwareInfo) -> String {
             line(&mut o, "满充容量", b.full_mwh.map(|v| format!("{v} mWh")));
             line(&mut o, "损耗", b.wear_percent.map(|v| format!("{v:.1}%")));
         }
+        // 读取失败(错误里有"电池"这一节)时写未知,真没电池才写无电池
+        None if info.errors.iter().any(|e| e.section == "电池") => {
+            let _ = writeln!(o, "  {UNKNOWN}");
+        }
         None => o.push_str("  无电池\n"),
     }
 
@@ -240,5 +244,50 @@ fn kb(v: u32) -> String {
         format!("{} MB", v / 1024)
     } else {
         format!("{v} KB")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CollectError;
+
+    /// 配置单里【电池】那一段的正文
+    fn battery_section(info: &HardwareInfo) -> String {
+        let text = to_text(info);
+        let start = text.find("【电池】\n").unwrap() + "【电池】\n".len();
+        let rest = &text[start..];
+        let end = rest.find('【').or_else(|| rest.find("\n由")).unwrap();
+        rest[..end].to_string()
+    }
+
+    #[test]
+    fn 电池_没有电池() {
+        let info = HardwareInfo::default();
+        assert_eq!(battery_section(&info), "  无电池\n");
+    }
+
+    #[test]
+    fn 电池_读取失败写未知() {
+        let info = HardwareInfo {
+            errors: vec![CollectError {
+                section: "电池".into(),
+                message: "读取超时".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(battery_section(&info), "  未知\n");
+    }
+
+    #[test]
+    fn 电池_别的项失败不影响() {
+        let info = HardwareInfo {
+            errors: vec![CollectError {
+                section: "显卡".into(),
+                message: "读取超时".into(),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(battery_section(&info), "  无电池\n");
     }
 }

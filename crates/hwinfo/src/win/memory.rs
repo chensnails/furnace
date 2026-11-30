@@ -69,9 +69,11 @@ pub fn collect() -> SectionResult<Memory> {
             .filter(|&b| b > 0)
     };
 
+    let kinds: Vec<&str> = modules.iter().filter_map(|m| m.kind.as_deref()).collect();
+    let channels = parse::guess_channels(&labels, &kinds);
     Ok(Memory {
         total_bytes,
-        channels: parse::guess_channels(&labels),
+        channels,
         modules,
     })
 }

@@ -11,13 +11,24 @@ struct ComputerSystem {
     model: Option<String>,
 }
 
-/// 组装机的型号是 "System Product Name" 之类的占位符,这时整项为 None
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct BaseBoard {
+    product: Option<String>,
+}
+
+/// 组装机的型号是 "System Product Name" 之类的占位符,或者干脆填的主板型号,这时整项为 None
 pub fn collect_computer() -> SectionResult<Option<Computer>> {
     let con = util::wmi("ROOT\\CIMV2")?;
     let rows: Vec<ComputerSystem> =
         util::query(&con, "SELECT Manufacturer, Model FROM Win32_ComputerSystem")?;
+    // 主板型号读不到就不做比较
+    let board = util::query::<BaseBoard>(&con, "SELECT Product FROM Win32_BaseBoard")
+        .ok()
+        .and_then(|rows| rows.into_iter().next())
+        .and_then(|b| b.product);
     Ok(rows.into_iter().next().and_then(|r| {
-        let model = parse::clean_opt(r.model)?;
+        let model = parse::computer_model(r.model.as_deref()?, board.as_deref())?;
         Some(Computer {
             manufacturer: parse::clean_opt(r.manufacturer),
             model: Some(model),

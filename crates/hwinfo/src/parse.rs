@@ -8,6 +8,7 @@ const PLACEHOLDERS: &[&str] = &[
     "system manufacturer",
     "system product name",
     "system version",
+    "all series",
     "not applicable",
     "not specified",
     "not available",
@@ -98,21 +99,35 @@ pub fn memory_vendor(raw: &str) -> Option<String> {
 }
 
 /// 通道推测:插槽名或 BankLabel 里带 `Channel A` / `ChannelB` 这类字样就按不同通道数算;
-/// 都没有就按条数猜(1 条单通道,2 条及以上双通道)。返回值带"(推测)"由界面决定,这里只给结论。
-pub fn guess_channels(labels: &[String]) -> Option<String> {
-    if labels.is_empty() {
+/// Intel 12 代起常见 `Controller0-ChannelA-DIMM1` / `Controller1-ChannelA-DIMM1`,两个控制器各一个
+/// A 通道,所以按"控制器号 + 通道字母"一起去重。都没有就按条数猜(1 条单通道,2 条及以上双通道)。
+/// 板载 LPDDR(类型以 `LP` 开头)的通道和条数对不上,不推测。
+/// 返回值带"(推测)"由界面决定,这里只给结论。
+pub fn guess_channels(labels: &[String], kinds: &[&str]) -> Option<String> {
+    if labels.is_empty()
+        || kinds
+            .iter()
+            .any(|k| k.to_ascii_uppercase().starts_with("LP"))
+    {
         return None;
     }
-    let mut channels: Vec<char> = Vec::new();
+    let mut channels: Vec<(Option<String>, char)> = Vec::new();
     for label in labels {
         let upper = label.to_ascii_uppercase();
-        if let Some(pos) = upper.find("CHANNEL") {
-            let rest = upper[pos + "CHANNEL".len()..].trim_start_matches([' ', '-', '_']);
-            if let Some(c) = rest.chars().next().filter(|c| c.is_ascii_alphanumeric())
-                && !channels.contains(&c)
-            {
-                channels.push(c);
-            }
+        let Some(channel) = after_keyword(&upper, "CHANNEL")
+            .chars()
+            .next()
+            .filter(|c| c.is_ascii_alphanumeric())
+        else {
+            continue;
+        };
+        let controller: String = after_keyword(&upper, "CONTROLLER")
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        let key = ((!controller.is_empty()).then_some(controller), channel);
+        if !channels.contains(&key) {
+            channels.push(key);
         }
     }
     let n = if channels.is_empty() {
@@ -130,6 +145,13 @@ pub fn guess_channels(labels: &[String]) -> Option<String> {
         }
         .to_string(),
     )
+}
+
+/// 关键字后面的内容(跳过分隔符);没有这个关键字返回空串。`text` 要先转成大写。
+fn after_keyword<'a>(text: &'a str, keyword: &str) -> &'a str {
+    text.find(keyword).map_or("", |pos| {
+        text[pos + keyword.len()..].trim_start_matches([' ', '-', '_'])
+    })
 }
 
 /// WMI 日期(CIM_DATETIME,如 `20230915000000.000000+000`)取日期部分,转成 `YYYY-MM-DD`。
@@ -159,6 +181,12 @@ pub fn unix_to_date(secs: u64) -> String {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
     format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Unix 秒按本地时区偏移(秒,东八区为 `28800`)取日期 `YYYY-MM-DD`。
+pub fn unix_to_local_date(secs: u64, offset_secs: i64) -> String {
+    let local = (secs as i64).saturating_add(offset_secs).max(0);
+    unix_to_date(local as u64)
 }
 
 /// 硬盘介质。`MediaType` 3=HDD 4=SSD;没标明但走 NVMe 的一定是 SSD。
@@ -230,12 +258,43 @@ pub fn nvidia_driver_version(win: &str) -> Option<String> {
     Some(format!("{}.{}", &last5[..3], &last5[3..]))
 }
 
-/// 显卡要不要列出来:软件渲染器不算显卡。
+/// 显卡要不要列出来:软件渲染器、没装驱动时的基本显示适配器、远程桌面的虚拟显卡都不算。
 pub fn is_real_gpu(name: &str, software_flag: bool) -> bool {
-    !software_flag
-        && !name
-            .to_ascii_lowercase()
-            .contains("microsoft basic render driver")
+    const VIRTUAL: &[&str] = &[
+        "microsoft basic render driver",
+        "microsoft basic display adapter",
+        "microsoft remote display adapter",
+    ];
+    let lower = name.to_ascii_lowercase();
+    !software_flag && !VIRTUAL.iter().any(|v| lower.contains(v))
+}
+
+/// PnP 设备路径(如 `PCI\VEN_10DE&DEV_2803&...`)里的 PCI 厂商 ID。
+pub fn pnp_vendor_id(pnp_id: &str) -> Option<u32> {
+    let upper = pnp_id.to_ascii_uppercase();
+    let pos = upper.find("VEN_")?;
+    let hex = upper.get(pos + 4..pos + 8)?;
+    u32::from_str_radix(hex, 16).ok()
+}
+
+/// 整机型号:技嘉、微星等组装机的 `Win32_ComputerSystem.Model` 常填主板型号
+/// (`B550 AORUS ELITE`、`MS-7C91`),和 `Win32_BaseBoard.Product` 相同或互为子串时当作没有整机。
+/// 太短(不到 4 个字符)的主板型号不做子串比较,免得误伤。
+pub fn computer_model(model: &str, board_product: Option<&str>) -> Option<String> {
+    let model = clean(model)?;
+    let Some(board) = board_product.and_then(clean) else {
+        return Some(model);
+    };
+    let (m, b) = (model.to_ascii_lowercase(), board.to_ascii_lowercase());
+    let (short, long) = if m.len() <= b.len() {
+        (&m, &b)
+    } else {
+        (&b, &m)
+    };
+    if m == b || (short.len() >= 4 && long.contains(short.as_str())) {
+        return None;
+    }
+    Some(model)
 }
 
 /// Windows 11 的注册表 `ProductName` 还写着 "Windows 10",按 Build 号纠正。
@@ -300,7 +359,7 @@ pub fn aggregate_caches(raw: &[RawCache]) -> Vec<crate::Cache> {
 pub struct EdidInfo {
     /// 三字母厂商代码
     pub manufacturer: Option<String>,
-    /// 描述符 0xFC 里的型号名
+    /// 描述符 0xFC 里的型号名;没有就取最后一个 0xFE 字符串(笔记本内屏常这样)
     pub name: Option<String>,
     /// 对角线英寸,保留一位小数
     pub diagonal_inch: Option<f32>,
@@ -325,6 +384,7 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidInfo> {
 
     // 四个 18 字节描述符:像素时钟非零的是详细时序(带毫米级尺寸),否则看标签
     let mut name = None;
+    let mut fallback_name = None;
     let mut size_mm: Option<(u32, u32)> = None;
     for i in 0..4 {
         let d = &edid[54 + i * 18..54 + (i + 1) * 18];
@@ -337,14 +397,13 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidInfo> {
                 }
             }
         } else if d[3] == 0xFC {
-            let text: String = d[5..18]
-                .iter()
-                .take_while(|&&b| b != 0x0A && b != 0x00)
-                .map(|&b| b as char)
-                .collect();
-            name = clean(&text);
+            name = descriptor_text(d);
+        } else if d[3] == 0xFE {
+            // 有多个 0xFE 时通常第一个是厂商、最后一个是面板型号(如 `B140HAN04.0`)
+            fallback_name = descriptor_text(d).or(fallback_name);
         }
     }
+    let name = name.or(fallback_name);
     // 没有详细时序尺寸就退回基本参数里的厘米值
     let size_mm = size_mm.or_else(|| {
         let (w, h) = (u32::from(edid[21]), u32::from(edid[22]));
@@ -360,6 +419,16 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidInfo> {
         name,
         diagonal_inch,
     })
+}
+
+/// 显示器描述符里的文本(第 5~17 字节,遇到换行或 0 结束)。
+fn descriptor_text(d: &[u8]) -> Option<String> {
+    let text: String = d[5..18]
+        .iter()
+        .take_while(|&&b| b != 0x0A && b != 0x00)
+        .map(|&b| b as char)
+        .collect();
+    clean(&text)
 }
 
 /// 显示器设备接口路径 `\\?\DISPLAY#GSM5B7F#5&2a1&0&UID4352#{guid}` 换成注册表里
@@ -402,23 +471,21 @@ pub fn link_speed_mbps(bps: u64) -> Option<u64> {
 
 /// 字节数转人读:按 1024 进位,如 `32 GB`、`8 GB`、`512 MB`。
 pub fn format_binary(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = bytes as f64;
-    let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    trim_number(v, UNITS[i])
+    format_bytes(bytes, 1024.0)
 }
 
 /// 硬盘容量按 1000 进位(和厂商标称一致),如 `2 TB`、`512 GB`。
 pub fn format_decimal(bytes: u64) -> String {
+    format_bytes(bytes, 1000.0)
+}
+
+/// 按给定进位基数(1024 / 1000)换算到合适的单位。
+fn format_bytes(bytes: u64, base: f64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = bytes as f64;
     let mut i = 0;
-    while v >= 1000.0 && i < UNITS.len() - 1 {
-        v /= 1000.0;
+    while v >= base && i < UNITS.len() - 1 {
+        v /= base;
         i += 1;
     }
     trim_number(v, UNITS[i])
@@ -486,20 +553,57 @@ mod tests {
 
     #[test]
     fn 通道推测() {
+        let ddr4 = ["DDR4"];
         let a = vec!["P0 CHANNEL A".to_string(), "P0 CHANNEL B".to_string()];
-        assert_eq!(guess_channels(&a), Some("双通道".into()));
+        assert_eq!(guess_channels(&a, &ddr4), Some("双通道".into()));
         let b = vec![
             "Controller0-ChannelA-DIMM0".to_string(),
             "Controller0-ChannelA-DIMM1".to_string(),
         ];
-        assert_eq!(guess_channels(&b), Some("单通道".into()));
+        assert_eq!(guess_channels(&b, &ddr4), Some("单通道".into()));
         let c = vec!["BANK 0".to_string(), "BANK 2".to_string()];
-        assert_eq!(guess_channels(&c), Some("双通道".into()));
+        assert_eq!(guess_channels(&c, &ddr4), Some("双通道".into()));
         assert_eq!(
-            guess_channels(&["DIMM 1".to_string()]),
+            guess_channels(&["DIMM 1".to_string()], &ddr4),
             Some("单通道".into())
         );
-        assert_eq!(guess_channels(&[]), None);
+        assert_eq!(guess_channels(&[], &ddr4), None);
+    }
+
+    #[test]
+    fn 通道推测_控制器加通道() {
+        // Intel 12 代起:两个控制器各一个 A 通道 = 双通道
+        let two = vec![
+            "BANK 0 Controller0-ChannelA-DIMM1".to_string(),
+            "BANK 0 Controller1-ChannelA-DIMM1".to_string(),
+        ];
+        assert_eq!(guess_channels(&two, &["DDR5"]), Some("双通道".into()));
+        // 四条插满还是双通道
+        let four = vec![
+            "Controller0-ChannelA-DIMM0".to_string(),
+            "Controller0-ChannelA-DIMM1".to_string(),
+            "Controller1-ChannelA-DIMM0".to_string(),
+            "Controller1-ChannelA-DIMM1".to_string(),
+        ];
+        assert_eq!(guess_channels(&four, &["DDR4"]), Some("双通道".into()));
+        // 同一控制器的 A、B 两个通道
+        let ab = vec![
+            "Controller0-ChannelA".to_string(),
+            "Controller0-ChannelB".to_string(),
+        ];
+        assert_eq!(guess_channels(&ab, &["DDR4"]), Some("双通道".into()));
+    }
+
+    #[test]
+    fn 通道推测_板载_lpddr_不推测() {
+        let labels = vec![
+            "Controller0-ChannelA-DIMM0".to_string(),
+            "Controller1-ChannelA-DIMM0".to_string(),
+        ];
+        assert_eq!(guess_channels(&labels, &["LPDDR5"]), None);
+        assert_eq!(guess_channels(&labels, &["DDR5", "LPDDR4"]), None);
+        // 类型读不到时照常推测
+        assert_eq!(guess_channels(&labels, &[]), Some("双通道".into()));
     }
 
     #[test]
@@ -518,6 +622,17 @@ mod tests {
         assert_eq!(unix_to_date(0), "1970-01-01");
         assert_eq!(unix_to_date(1_700_000_000), "2023-11-14");
         assert_eq!(unix_to_date(951_782_400), "2000-02-29");
+    }
+
+    #[test]
+    fn unix_时间按本地时区转日期() {
+        // 2023-11-14 22:13:20 UTC,东八区已是 11-15 06:13
+        assert_eq!(unix_to_local_date(1_700_000_000, 8 * 3600), "2023-11-15");
+        assert_eq!(unix_to_local_date(1_700_000_000, 0), "2023-11-14");
+        // 西五区 2023-11-14 00:30 UTC → 前一天 19:30
+        assert_eq!(unix_to_local_date(1_699_921_800, -5 * 3600), "2023-11-13");
+        // 不会减成负数
+        assert_eq!(unix_to_local_date(0, -3600), "1970-01-01");
     }
 
     #[test]
@@ -544,6 +659,46 @@ mod tests {
         assert!(!is_real_gpu("Microsoft Basic Render Driver", false));
         assert!(!is_real_gpu("Some GPU", true));
         assert!(is_real_gpu("NVIDIA GeForce RTX 4060 Ti", false));
+        assert!(!is_real_gpu("Microsoft Basic Display Adapter", false));
+        assert!(!is_real_gpu("Microsoft Remote Display Adapter", false));
+        assert_eq!(
+            pnp_vendor_id(r"PCI\VEN_10DE&DEV_2803&SUBSYS_51761458&REV_A1\4&1A2B3C&0&0008"),
+            Some(0x10DE)
+        );
+        assert_eq!(pnp_vendor_id(r"pci\ven_8086&dev_a780"), Some(0x8086));
+        assert_eq!(pnp_vendor_id(r"ROOT\DISPLAY\0000"), None);
+        assert_eq!(pnp_vendor_id(r"PCI\VEN_1"), None);
+    }
+
+    #[test]
+    fn 整机型号() {
+        // 品牌机:型号和主板不一样
+        assert_eq!(
+            computer_model("ThinkPad X1 Carbon Gen 11", Some("21HMCTO1WW")),
+            Some("ThinkPad X1 Carbon Gen 11".into())
+        );
+        // 技嘉:Model 就是主板型号
+        assert_eq!(
+            computer_model("B550 AORUS ELITE", Some("B550 AORUS ELITE")),
+            None
+        );
+        // 微星:Model 是 MS-7C91,主板 Product 是 "MAG B550 TOMAHAWK (MS-7C91)"
+        assert_eq!(
+            computer_model("MS-7C91", Some("MAG B550 TOMAHAWK (MS-7C91)")),
+            None
+        );
+        // 大小写不同也算
+        assert_eq!(computer_model("b550m ds3h", Some("B550M DS3H AC")), None);
+        // 华硕组装机的占位符
+        assert_eq!(computer_model("All Series", Some("Z97-A")), None);
+        // 主板型号太短不做子串比较
+        assert_eq!(
+            computer_model("HP ProDesk 600 G1", Some("600")),
+            Some("HP ProDesk 600 G1".into())
+        );
+        // 主板读不到时照旧
+        assert_eq!(computer_model("MS-7C91", None), Some("MS-7C91".into()));
+        assert_eq!(computer_model("System Product Name", None), None);
     }
 
     #[test]
@@ -638,6 +793,25 @@ mod tests {
         let info = parse_edid(&e).unwrap();
         // 60×34 cm ≈ 27.2 寸
         assert_eq!(info.diagonal_inch, Some(27.2));
+    }
+
+    #[test]
+    fn edid_没有型号描述符时用_0xfe_字符串() {
+        let mut e = sample_edid();
+        // 笔记本内屏:第二个描述符是厂商串,第三个是面板型号,没有 0xFC
+        e[72..77].copy_from_slice(&[0, 0, 0, 0xFE, 0]);
+        e[77..90].copy_from_slice(b"AUO\n         ");
+        e[90..95].copy_from_slice(&[0, 0, 0, 0xFE, 0]);
+        e[95..108].copy_from_slice(b"B140HAN04.0\n ");
+        let info = parse_edid(&e).unwrap();
+        assert_eq!(info.name.as_deref(), Some("B140HAN04.0"));
+
+        // 0xFC 和 0xFE 都有时以 0xFC 为准
+        let mut e = sample_edid();
+        e[90..95].copy_from_slice(&[0, 0, 0, 0xFE, 0]);
+        e[95..108].copy_from_slice(b"LM270WQ1\n    ");
+        let info = parse_edid(&e).unwrap();
+        assert_eq!(info.name.as_deref(), Some("LG ULTRAGEAR"));
     }
 
     #[test]

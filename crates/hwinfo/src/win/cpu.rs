@@ -69,12 +69,9 @@ pub fn collect() -> SectionResult<Cpu> {
     Ok(cpu)
 }
 
+/// 把读得到的加起来;一个都读不到为 None
 fn sum(values: impl Iterator<Item = Option<u32>>) -> Option<u32> {
-    values.fold(None, |acc, v| match (acc, v) {
-        (a, None) => a,
-        (None, Some(v)) => Some(v),
-        (Some(a), Some(v)) => Some(a + v),
-    })
+    values.flatten().reduce(|a, b| a + b)
 }
 
 fn caches() -> Option<Vec<crate::Cache>> {
