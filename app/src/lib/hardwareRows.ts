@@ -1,0 +1,221 @@
+// 把 HardwareInfo 摊成"分类 → 条目组 → 名称/值"三层,配置详情页按它画表格、按行复制
+
+import type { HardwareInfo } from "./api";
+import {
+  UNKNOWN,
+  fmtBinary,
+  fmtCache,
+  fmtCoresThreads,
+  fmtDecimal,
+  fmtInch,
+  fmtMhz,
+  fmtMts,
+  fmtResolution,
+  fmtVram,
+  mapOr,
+  orUnknown,
+} from "./format";
+
+export interface Row {
+  label: string;
+  /** 多行值用 \n 分隔,复制时换成逗号 */
+  value: string;
+}
+
+export interface Group {
+  title?: string;
+  badge?: string;
+  rows: Row[];
+}
+
+export type SectionKey = "cpu" | "board" | "memory" | "gpu" | "disk" | "display" | "os" | "battery";
+
+export interface Section {
+  key: SectionKey;
+  /** 也是后端 errors.section 的名字 */
+  title: string;
+  groups: Group[];
+  /** 没有条目时的说明(如"无电池") */
+  empty?: string;
+  errors: string[];
+}
+
+function row(label: string, value: string | null | undefined): Row {
+  return { label, value: orUnknown(value) };
+}
+
+export function rowCopyText(r: Row): string {
+  return `${r.label}:${r.value.split("\n").join(",")}`;
+}
+
+export function buildSections(info: HardwareInfo): Section[] {
+  const errorsOf = (title: string) =>
+    info.errors.filter((e) => e.section === title || e.section === "全部").map((e) => e.message);
+
+  const cpu = info.cpu;
+  const board = info.motherboard;
+  const mem = info.memory;
+  const os = info.os;
+  const bat = info.battery;
+
+  const sections: Section[] = [
+    {
+      key: "cpu",
+      title: "处理器",
+      errors: errorsOf("处理器"),
+      groups: [
+        {
+          rows: [
+            row("型号", cpu?.name),
+            row("厂商", cpu?.vendor),
+            row("核心 / 线程", cpu ? fmtCoresThreads(cpu.cores, cpu.threads) : null),
+            row("基础频率", mapOr(cpu?.base_mhz, fmtMhz)),
+            row("最大频率", mapOr(cpu?.max_mhz, fmtMhz)),
+            row("缓存", cpu && cpu.caches.length > 0 ? cpu.caches.map(fmtCache).join("\n") : null),
+            row("指令集", cpu && cpu.features.length > 0 ? cpu.features.join(" ") : null),
+            row("插槽", cpu?.socket),
+          ],
+        },
+      ],
+    },
+    {
+      key: "board",
+      title: "主板",
+      errors: errorsOf("主板"),
+      groups: [
+        {
+          rows: [
+            row("厂商", board?.manufacturer),
+            row("型号", board?.product),
+            row(
+              "BIOS",
+              board
+                ? board.bios_vendor && board.bios_version
+                  ? `${board.bios_vendor} ${board.bios_version}`
+                  : (board.bios_vendor ?? board.bios_version)
+                : null,
+            ),
+            row("BIOS 日期", board?.bios_date),
+          ],
+        },
+      ],
+    },
+    {
+      key: "memory",
+      title: "内存",
+      errors: errorsOf("内存"),
+      groups: [
+        {
+          rows: [
+            row("总容量", mapOr(mem?.total_bytes, fmtBinary)),
+            row("通道", mapOr(mem?.channels, (c) => `${c}(推测)`)),
+            row("条数", mem ? `${mem.modules.length} 条` : null),
+          ],
+        },
+        ...(mem?.modules ?? []).map((m, i) => ({
+          title: m.slot ?? `第 ${i + 1} 条`,
+          rows: [
+            row("容量", mapOr(m.capacity_bytes, fmtBinary)),
+            row("类型", m.kind),
+            row("运行速率", mapOr(m.configured_mts, fmtMts)),
+            row("标称速率", mapOr(m.rated_mts, fmtMts)),
+            row("厂商", m.manufacturer),
+            row("型号", m.part_number),
+          ],
+        })),
+      ],
+    },
+    {
+      key: "gpu",
+      title: "显卡",
+      errors: errorsOf("显卡"),
+      empty: info.gpus.length === 0 ? "没有读到显卡" : undefined,
+      groups: info.gpus.map((g) => ({
+        title: orUnknown(g.name),
+        rows: [
+          row("型号", g.name),
+          row("厂商", g.vendor),
+          row("显存", mapOr(g.vram_bytes, fmtVram)),
+          row("驱动版本", g.driver_version),
+          row("驱动日期", g.driver_date),
+        ],
+      })),
+    },
+    {
+      key: "disk",
+      title: "硬盘",
+      errors: errorsOf("硬盘"),
+      empty: info.disks.length === 0 ? "没有读到硬盘" : undefined,
+      groups: info.disks.map((d) => ({
+        title: orUnknown(d.model),
+        badge: d.letters.length > 0 ? d.letters.join(" ") : undefined,
+        rows: [
+          row("型号", d.model),
+          row("容量", mapOr(d.size_bytes, fmtDecimal)),
+          row("类型", d.media),
+          row("接口", d.bus),
+          row("健康", d.health),
+          row("分区", d.letters.length > 0 ? d.letters.join(" ") : null),
+        ],
+      })),
+    },
+    {
+      key: "display",
+      title: "显示器",
+      errors: errorsOf("显示器"),
+      empty: info.displays.length === 0 ? "没有读到显示器" : undefined,
+      groups: info.displays.map((d) => ({
+        title: orUnknown(d.name),
+        badge: d.primary ? "主显示器" : undefined,
+        rows: [
+          row("型号", d.name),
+          row("厂商", d.manufacturer),
+          row("分辨率", fmtResolution(d.width, d.height)),
+          row("刷新率", mapOr(d.refresh_hz, (r) => `${r} Hz`)),
+          row("尺寸", mapOr(d.diagonal_inch, fmtInch)),
+          row("主显示器", d.primary ? "是" : "否"),
+        ],
+      })),
+    },
+    {
+      key: "os",
+      title: "系统",
+      errors: errorsOf("系统"),
+      groups: [
+        {
+          rows: [
+            row("版本", os?.name),
+            row("功能更新", os?.display_version),
+            row("内部版本", os?.build),
+            row("位数", os?.arch),
+            row("安装日期", os?.install_date),
+          ],
+        },
+      ],
+    },
+  ];
+
+  const batteryErrors = errorsOf("电池");
+  sections.push({
+    key: "battery",
+    title: "电池",
+    errors: batteryErrors,
+    // 读取失败时电池也是 null,这时不能说"台式机"
+    empty: bat == null ? (batteryErrors.length > 0 ? UNKNOWN : "无电池(台式机)") : undefined,
+    groups:
+      bat == null
+        ? []
+        : [
+            {
+              rows: [
+                row("名称", bat.name),
+                row("设计容量", mapOr(bat.design_mwh, (v) => `${v} mWh`)),
+                row("满充容量", mapOr(bat.full_mwh, (v) => `${v} mWh`)),
+                row("损耗", mapOr(bat.wear_percent, (v) => `${v.toFixed(1)}%`)),
+              ],
+            },
+          ],
+  });
+
+  return sections;
+}

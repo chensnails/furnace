@@ -95,14 +95,16 @@ pub fn measure(
         );
         rounds.push(run_for(timing.round)?);
     }
+    let value = median(&rounds);
     let sub = SubResult {
         id: spec.id.into(),
         name: spec.name.into(),
-        value: median(&rounds),
+        value,
         unit: spec.unit.into(),
         lower_is_better: spec.lower_is_better,
         rounds,
-        score: None,
+        // 跑完一项当场出分,界面能实时显示;大项跑完会再统一算一遍
+        score: score::sub_score(score::reference(), spec.id, value, spec.lower_is_better),
     };
     rep.finish(&sub);
     Ok(sub)

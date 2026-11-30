@@ -6,9 +6,29 @@
   --color-ember-deep: #c2410c;
   --color-ash-950: #0f0d0c;
   --color-ash-900: #181412;
+  --color-ash-850: #1e1916;
   --color-ash-800: #241e1b;
+  --color-ash-700: #3a302b;
+  --color-ash-600: #554841;
   --color-ash-400: #9a8f88;
+  --color-ink: #f5efe9;
+
+  /* 火色温标:暗炉 → 炉火 → 白热,分数和进度都按这条色带取色 */
+  --color-heat-0: #4a1208;
+  --color-heat-1: #96240c;
+  --color-heat-2: #ff6a1a;
+  --color-heat-3: #ffaa40;
+  --color-heat-4: #ffe7be;
+
+  /* 对比页:变快用暖绿,变慢用"降温"的钢蓝,不和炉火橙抢 */
+  --color-rise: #a6d27c;
+  --color-cool: #8aa4c8;
+  --color-warn: #f0b35a;
+  --color-fail: #e5735f;
+
   --font-sans: "Segoe UI", "Microsoft YaHei", sans-serif;
+  /* 数字用 Windows 自带的 Bahnschrift(Win10 起系统内置),没有就落回 Segoe UI */
+  --font-num: "Bahnschrift", "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 
 html,
@@ -20,8 +40,110 @@ body,
 body {
   margin: 0;
   background: var(--color-ash-950);
-  color: #f5efe9;
+  color: var(--color-ink);
   font-family: var(--font-sans);
+  font-size: 13px;
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  overflow: hidden;
+}
+
+/* 数字等宽,跑分数据上下对齐 */
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 配置值允许选中复制 */
+.selectable {
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-heat-3);
+  outline-offset: 2px;
+}
+
+/* 滚动条压暗 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-ash-700);
+  border-radius: 5px;
+  border: 2px solid var(--color-ash-950);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ash-600);
+}
+
+/* 炉膛底光:静态渐变,不动 */
+.forge-glow {
+  background:
+    radial-gradient(120% 60% at 50% 115%, rgba(255, 106, 26, 0.10), transparent 60%),
+    var(--color-ash-950);
+}
+
+/* 页面进场:一次性淡入,跑分页不用 */
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.page-in {
+  animation: page-in 180ms ease-out both;
+}
+
+/* 开始按钮:炉口,上亮下暗 */
+.btn-forge {
+  background: linear-gradient(180deg, #ff9550 0%, #ff6a1a 52%, #d9480f 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 231, 190, 0.55),
+    inset 0 -2px 0 rgba(90, 20, 6, 0.45),
+    0 12px 32px -14px rgba(255, 106, 26, 0.75);
+  color: #1c0b04;
+  transition: filter 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}
+.btn-forge:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 231, 190, 0.7),
+    inset 0 -2px 0 rgba(90, 20, 6, 0.45),
+    0 14px 40px -12px rgba(255, 130, 50, 0.9);
+}
+.btn-forge:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.btn-forge:disabled {
+  filter: grayscale(0.6) brightness(0.7);
+  cursor: not-allowed;
+}
+
+/* 温标刻度:进度条和分数条底下的细刻度 */
+.ticks {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(245, 239, 233, 0.10) 0,
+    rgba(245, 239, 233, 0.10) 1px,
+    transparent 1px,
+    transparent 10%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-in {
+    animation: none;
+  }
+  * {
+    transition-duration: 0ms !important;
+  }
 }
