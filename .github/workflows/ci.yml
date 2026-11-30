@@ -1,4 +1,4 @@
-# 只做检查,不发版
+# 只做检查,不发版(发版见 release.yml,在这里通过之后才跑)
 name: CI
 
 on:
@@ -6,23 +6,51 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# 同一个 PR 推了新提交就取消旧的检查;main 上的每次都跑完(发版靠它)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          components: rustfmt, clippy
+          persist-credentials: false
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Rust 工具链(按 rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustup show active-toolchain
 
-      - uses: pnpm/action-setup@v4
+      # 最快的检查放最前面,格式不对一分钟内就红
+      - name: 格式检查
+        run: cargo fmt --all --check
+
+      - name: 版本号一致
+        shell: pwsh
+        run: |
+          $conf = (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $pkg = (Get-Content app/package.json -Raw | ConvertFrom-Json).version
+          $meta = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
+          $cargo = ($meta.packages | Where-Object name -eq "furnace-app").version
+          Write-Output "tauri.conf.json=$conf  package.json=$pkg  Cargo.toml=$cargo"
+          if ($conf -ne $pkg -or $conf -ne $cargo) {
+            Write-Output "::error::三处版本号不一致,发版会读 tauri.conf.json 的版本"
+            exit 1
+          }
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 12
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: pnpm
@@ -36,11 +64,8 @@ jobs:
         working-directory: app
         run: pnpm build
 
-      - name: 格式检查
-        run: cargo fmt --all --check
-
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: 测试
-        run: cargo test --workspace
+        run: cargo test --workspace --locked

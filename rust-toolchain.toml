@@ -1,0 +1,6 @@
+# 钉住 Rust 版本:CI 开着 -D warnings,跟着浮动的 stable 走,新版 clippy 一加检查项 CI 就会无故变红。
+# 升级时改这里,本地和 CI 一起换。
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
