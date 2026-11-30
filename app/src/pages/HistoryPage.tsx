@@ -132,14 +132,28 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
             const on = selected.includes(r.id);
             const confirming = confirmId === r.id;
             return (
+              // 整行都能点进结果页;勾选框和删除那一格自己处理点击,不往上冒泡
               <div
                 key={r.id}
-                className={`${GRID} border-t border-ash-800 px-3 py-2.5 transition-colors ${
+                role="button"
+                tabIndex={0}
+                title="查看这次的结果"
+                onClick={() => onOpen(r)}
+                onKeyDown={(e) => {
+                  if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
+                    onOpen(r);
+                  }
+                }}
+                className={`${GRID} cursor-pointer border-t border-ash-800 px-3 py-2.5 transition-colors ${
                   on ? "bg-ember/[0.06]" : "hover:bg-ash-900"
                 }`}
               >
                 <button
-                  onClick={() => toggle(r.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggle(r.id);
+                  }}
                   aria-pressed={on}
                   aria-label="选中用于对比"
                   className={`flex h-4 w-4 items-center justify-center rounded-[3px] border ${
@@ -148,12 +162,12 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                 >
                   {on && <IconCheck className="h-3 w-3" />}
                 </button>
-                <button className="min-w-0 text-left" onClick={() => onOpen(r)} title="查看这次的结果">
+                <div className="min-w-0 text-left">
                   <div className="num">{fmtDate(r.started_at)}</div>
                   <div className="truncate text-xs text-ash-400">
                     {[r.machine.cpu, r.machine.gpu].map((x) => x || UNKNOWN).join(" · ")}
                   </div>
-                </button>
+                </div>
                 {BENCH_ORDER.map((c) => {
                   const sub = headline(r, c);
                   const skipped = r.categories.find((x) => x.category === c)?.skipped;
@@ -173,7 +187,7 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                     </span>
                   );
                 })}
-                <div className="flex justify-end">
+                <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
                   {confirming ? (
                     <div className="flex items-center gap-1">
                       <button
