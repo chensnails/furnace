@@ -66,7 +66,6 @@ fn skipped(reason: impl Into<String>) -> CategoryResult {
         category: Category::Disk,
         name: Category::Disk.name().into(),
         subtests: Vec::new(),
-        score: None,
         skipped: Some(reason.into()),
         detail: None,
     }
@@ -403,7 +402,6 @@ mod imp {
             category: Category::Disk,
             name: Category::Disk.name().into(),
             subtests,
-            score: None,
             skipped: None,
             detail: Some(detail),
         })

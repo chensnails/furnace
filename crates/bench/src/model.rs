@@ -31,14 +31,6 @@ impl Category {
         }
     }
 
-    /// 总分里的权重:CPU 35%、显卡 35%、内存 15%、硬盘 15%
-    pub fn weight(self) -> f64 {
-        match self {
-            Category::Cpu | Category::Gpu => 0.35,
-            Category::Memory | Category::Disk => 0.15,
-        }
-    }
-
     pub fn parse(s: &str) -> Option<Category> {
         match s.to_ascii_lowercase().as_str() {
             "cpu" => Some(Category::Cpu),
@@ -106,7 +98,7 @@ impl Timing {
 /// 一个子项的结果
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SubResult {
-    /// 稳定的标识,如 `cpu.int.single`,计分按它查参考值
+    /// 稳定的标识,如 `cpu.int.single`,历史对比按它对齐
     pub id: String,
     pub name: String,
     /// 原始数据(中位数)
@@ -117,8 +109,6 @@ pub struct SubResult {
     pub lower_is_better: bool,
     /// 3 轮的原始值,方便看波动
     pub rounds: Vec<f64>,
-    /// 子项分数;参考机 = 1000
-    pub score: Option<f64>,
 }
 
 /// 一个大项的结果
@@ -127,8 +117,6 @@ pub struct CategoryResult {
     pub category: Category,
     pub name: String,
     pub subtests: Vec<SubResult>,
-    /// 大项分数 = 子项分数的几何平均
-    pub score: Option<f64>,
     /// 跳过的原因(比如没有可用显卡)
     pub skipped: Option<String>,
     /// 补充说明(比如测的是哪块盘、哪块显卡)
@@ -153,16 +141,14 @@ pub struct BenchRecord {
     /// 记录编号,按开始时间生成,如 `20261130-105656`
     pub id: String,
     pub app_version: String,
-    pub score_version: u32,
+    /// 测试方法版本([`crate::BENCH_VERSION`]);版本不同的两次结果不能直接比
+    pub bench_version: u32,
     pub started_at: String,
     pub finished_at: String,
     /// 跑分时的配置摘要(不含任何序列号)
     pub machine: MachineSummary,
+    /// 各项实测值。不折算分数、不汇总:单位各不相同,加在一起没有意义
     pub categories: Vec<CategoryResult>,
-    /// 总分;只跑了部分大项时为 None
-    pub total: Option<f64>,
-    /// 有大项被跳过(如没有显卡),总分按剩下的大项重新分配权重
-    pub partial: bool,
     /// 跑分前检测出的提示
     pub warnings: Vec<String>,
 }

@@ -107,8 +107,6 @@ fn run_benchmark(app: &AppHandle, options: &BenchOptions, cancel: &CancelToken) 
         Ok(c) => c,
         Err(_) => return BenchDone::Cancelled,
     };
-    let (total, partial) = bench::score::total(&categories);
-
     let gpu_detail = categories
         .iter()
         .find(|c| c.category == bench::Category::Gpu && c.skipped.is_none())
@@ -116,13 +114,11 @@ fn run_benchmark(app: &AppHandle, options: &BenchOptions, cancel: &CancelToken) 
     let record = BenchRecord {
         id: record_id(&started_at),
         app_version: env!("CARGO_PKG_VERSION").into(),
-        score_version: bench::score::score_version(),
+        bench_version: bench::BENCH_VERSION,
         started_at,
         finished_at: hwinfo::now_text(),
         machine: summarize(&info, options, gpu_detail),
         categories,
-        total,
-        partial,
         warnings,
     };
     if let Err(e) = history::save(app, &record) {

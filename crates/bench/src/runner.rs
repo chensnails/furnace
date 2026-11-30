@@ -2,7 +2,7 @@
 
 use crate::{
     BenchOptions, CancelToken, Category, CategoryResult, Progress, SubResult, Timing, cpu, disk,
-    gpu, memory, score,
+    gpu, memory,
 };
 use std::time::{Duration, Instant};
 
@@ -103,8 +103,6 @@ pub fn measure(
         unit: spec.unit.into(),
         lower_is_better: spec.lower_is_better,
         rounds,
-        // 跑完一项当场出分,界面能实时显示;大项跑完会再统一算一遍
-        score: score::sub_score(score::reference(), spec.id, value, spec.lower_is_better),
     };
     rep.finish(&sub);
     Ok(sub)
@@ -139,7 +137,7 @@ pub fn run_until(
     }
 }
 
-/// 跑一整套。返回各大项结果(已计分);被取消返回 `Err(Cancelled)`,
+/// 跑一整套。返回各大项结果;被取消返回 `Err(Cancelled)`,
 /// 硬盘测试文件在任何情况下都会被删掉。
 pub fn run(
     opts: &BenchOptions,
@@ -158,7 +156,7 @@ pub fn run(
             done_subs,
             callback: on_progress,
         };
-        let mut result = match category {
+        let result = match category {
             Category::Cpu => cpu::run(timing, cancel, &mut rep),
             Category::Memory => memory::run(timing, cancel, &mut rep),
             Category::Disk => disk::run(opts, timing, cancel, &mut rep),
@@ -168,7 +166,6 @@ pub fn run(
             rep.skip(sub_count(category) - result.subtests.len());
         }
         done_subs = rep.done_subs;
-        score::score_category(&mut result);
         results.push(result);
     }
     Ok(results)

@@ -30,7 +30,7 @@ cd app && pnpm build
 | 目录 | 说明 |
 |---|---|
 | `crates/hwinfo` | 读取硬件配置,纯库 |
-| `crates/bench` | 跑分与计分,纯库 |
+| `crates/bench` | 跑分,纯库 |
 | `crates/cli` | 命令行工具 `furnace-cli` |
 | `app/src-tauri` | Tauri 后端,只做胶水 |
 | `app/src` | React 前端 |

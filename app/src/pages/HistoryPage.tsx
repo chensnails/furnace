@@ -1,8 +1,8 @@
 import { useState } from "react";
 import type { BenchRecord } from "../lib/api";
 import { CATEGORY_NAMES } from "../lib/api";
-import { UNKNOWN, fmtDate, fmtScore } from "../lib/format";
-import { scoreHeat } from "../lib/heat";
+import { UNKNOWN, fmtDate, fmtNumber } from "../lib/format";
+import { headline } from "../lib/metrics";
 import { BENCH_ORDER } from "../components/BenchOptionsPanel";
 import CompareView from "../components/CompareView";
 import { IconArrowLeft, IconCheck, IconTrash } from "../components/Icons";
@@ -17,7 +17,10 @@ interface Props {
   onGoHome: () => void;
 }
 
-const GRID = "grid grid-cols-[28px_minmax(0,1fr)_84px_repeat(4,52px)_100px] items-center gap-3";
+// 四列代表值:处理器多核整数 / 内存读取 / 硬盘顺序读 / 显卡 3D 渲染
+const HEADLINE_LABEL = { cpu: "多核整数", memory: "读取", disk: "顺序读", gpu: "3D 渲染" } as const;
+
+const GRID = "grid grid-cols-[28px_minmax(0,1fr)_repeat(4,92px)_100px] items-center gap-3";
 
 export default function HistoryPage({ records, error, onReload, onOpen, onDelete, onGoHome }: Props) {
   const toast = useToast();
@@ -114,10 +117,11 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
           <div className={`${GRID} bg-ash-900 px-3 py-2 text-[11px] text-ash-400`}>
             <span />
             <span>时间 / 配置</span>
-            <span className="text-right">总分</span>
             {BENCH_ORDER.map((c) => (
-              <span key={c} className="text-right">
+              <span key={c} className="text-right leading-tight">
                 {CATEGORY_NAMES[c]}
+                <br />
+                <span className="text-ash-600">{HEADLINE_LABEL[c]}</span>
               </span>
             ))}
             <span />
@@ -148,21 +152,20 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
                     {[r.machine.cpu, r.machine.gpu].map((x) => x || UNKNOWN).join(" · ")}
                   </div>
                 </button>
-                <button className="text-right" onClick={() => onOpen(r)}>
-                  {r.total != null ? (
-                    <span className="num text-[22px] font-semibold" style={{ color: scoreHeat(r.total) }}>
-                      {fmtScore(r.total)}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-ash-400">不计总分</span>
-                  )}
-                  {r.partial && <div className="text-[10px] text-warn">有跳过</div>}
-                </button>
                 {BENCH_ORDER.map((c) => {
-                  const cat = r.categories.find((x) => x.category === c);
+                  const sub = headline(r, c);
+                  const skipped = r.categories.find((x) => x.category === c)?.skipped;
                   return (
-                    <span key={c} className="num text-right" style={{ color: scoreHeat(cat?.score ?? null) }}>
-                      {cat?.score != null ? fmtScore(cat.score) : <span className="text-ash-600">—</span>}
+                    <span key={c} className="num min-w-0 truncate text-right leading-tight" title={sub?.name ?? skipped ?? "没测"}>
+                      {sub ? (
+                        <>
+                          <span className="font-semibold text-ember">{fmtNumber(sub.value)}</span>
+                          <br />
+                          <span className="text-[11px] text-ash-400">{sub.unit}</span>
+                        </>
+                      ) : (
+                        <span className="text-xs text-ash-600">{skipped ? "跳过" : "—"}</span>
+                      )}
                     </span>
                   );
                 })}

@@ -5,8 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { BenchOptions, BenchRecord, Category, Progress, SubResult } from "../lib/api";
 import { CATEGORY_NAMES, api, onBenchDone, onBenchProgress } from "../lib/api";
-import { fmtClock, fmtRaw, fmtScore } from "../lib/format";
-import { heatAt, progressHeat, scoreHeat } from "../lib/heat";
+import { fmtClock, fmtNumber } from "../lib/format";
+import { heatAt, progressHeat } from "../lib/heat";
 import { IconAlert } from "../components/Icons";
 
 interface Props {
@@ -200,7 +200,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
       {/* 已完成子项 */}
       <div className="mt-5 mb-2 flex items-baseline gap-3">
         <h2 className="font-semibold">已完成</h2>
-        <span className="text-xs text-ash-400">原始数据实时显示,分数按参考机每个子项 1000 分换算</span>
+        <span className="text-xs text-ash-400">每项取 3 轮的中位数</span>
       </div>
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto rounded border border-ash-800">
         {done.length === 0 ? (
@@ -210,8 +210,7 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
             <colgroup>
               <col className="w-[80px]" />
               <col />
-              <col className="w-[200px]" />
-              <col className="w-[100px]" />
+              <col className="w-[240px]" />
             </colgroup>
             <tbody>
               {done.map((d, i) => (
@@ -219,21 +218,9 @@ export default function BenchPage({ options, token, onFinished, onCancelled, onF
                   <td className="px-3 py-2 text-xs text-ash-400">{CATEGORY_NAMES[d.category]}</td>
                   <td className="truncate px-3 py-2">{d.sub.name}</td>
                   <td className="num truncate px-3 py-2 text-right">
-                    {fmtRaw(d.sub.value, d.sub.unit)}
+                    <span className="text-[15px] font-semibold text-ember">{fmtNumber(d.sub.value)}</span>{" "}
+                    <span className="text-xs text-ash-400">{d.sub.unit}</span>
                   </td>
-                  {/* 子项跑完后端当场出分;为 null 只可能是参考值里没有这一项 */}
-                  {d.sub.score != null ? (
-                    <td
-                      className="num px-3 py-2 text-right text-[15px] font-semibold"
-                      style={{ color: scoreHeat(d.sub.score) }}
-                    >
-                      {fmtScore(d.sub.score)}
-                    </td>
-                  ) : (
-                    <td className="px-3 py-2 text-right text-xs text-ash-600" title="参考值里没有这一项">
-                      无参考值
-                    </td>
-                  )}
                 </tr>
               ))}
             </tbody>

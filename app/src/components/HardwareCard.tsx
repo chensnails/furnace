@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { fmtScore } from "../lib/format";
-import { scoreHeat } from "../lib/heat";
+import type { SubResult } from "../lib/api";
+import { fmtNumber } from "../lib/format";
+import { shortName } from "../lib/metrics";
 
 interface Props {
   icon: ReactNode;
@@ -9,22 +10,22 @@ interface Props {
   params: [string, string][];
   /** 次要说明,如"另有 1 块" */
   note?: string;
-  lastScore?: number | null;
+  /** 上次跑分里这一项的代表值 */
+  last?: SubResult;
   error?: string;
 }
 
-export default function HardwareCard({ icon, title, model, params, note, lastScore, error }: Props) {
+export default function HardwareCard({ icon, title, model, params, note, last, error }: Props) {
   return (
     <section className="group relative flex min-w-0 flex-col rounded-md border border-ash-800 bg-ash-900 p-4 transition-colors hover:border-ash-700">
       <header className="mb-2 flex items-center gap-2 text-ash-400">
         <span className="h-4 w-4 shrink-0 text-ember/80">{icon}</span>
         <span className="text-[11px] tracking-[0.25em]">{title}</span>
-        {lastScore != null && (
-          <span className="ml-auto text-xs">
-            上次{" "}
-            <span className="num text-[15px] font-semibold" style={{ color: scoreHeat(lastScore) }}>
-              {fmtScore(lastScore)}
-            </span>
+        {last && (
+          <span className="ml-auto min-w-0 truncate text-xs" title={`上次跑分 · ${last.name}`}>
+            上次 · {shortName(last)}{" "}
+            <span className="num text-[15px] font-semibold text-ember">{fmtNumber(last.value)}</span>{" "}
+            <span className="text-ash-400">{last.unit}</span>
           </span>
         )}
       </header>

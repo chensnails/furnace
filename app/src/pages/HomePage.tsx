@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { BenchRecord, Category, GpuAdapter, HardwareInfo, Volume } from "../lib/api";
+import type { BenchRecord, Category, GpuAdapter, HardwareInfo, SubResult, Volume } from "../lib/api";
 import { CATEGORY_NAMES, api } from "../lib/api";
 import {
   UNKNOWN,
@@ -9,14 +9,13 @@ import {
   fmtDecimal,
   fmtMhz,
   fmtMts,
-  fmtScore,
+  fmtNumber,
   fmtVram,
   mapOr,
   orUnknown,
 } from "../lib/format";
-import { scoreHeat } from "../lib/heat";
-import BenchOptionsPanel, { needBytes, type UiBenchOptions } from "../components/BenchOptionsPanel";
-import HeatScale from "../components/HeatScale";
+import { headline } from "../lib/metrics";
+import BenchOptionsPanel, { BENCH_ORDER, needBytes, type UiBenchOptions } from "../components/BenchOptionsPanel";
 import HardwareCard, { HardwareCardSkeleton } from "../components/HardwareCard";
 import { IconAlert, IconChevron, IconCpu, IconDisk, IconGpu, IconMemory } from "../components/Icons";
 
@@ -89,7 +88,7 @@ export default function HomePage(props: Props) {
     }
   }
 
-  const catScore = (c: Category) => latest?.categories.find((x) => x.category === c)?.score ?? null;
+  const lastOf = (c: Category) => (latest ? headline(latest, c) : undefined);
 
   return (
     <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-5 px-6 pt-6 pb-4">
@@ -130,27 +129,32 @@ export default function HomePage(props: Props) {
             </div>
           </div>
 
-          {/* 上次总分 */}
-          <div className="flex w-[220px] shrink-0 flex-col justify-center border-l border-ash-800 pl-6">
+          {/* 上次跑分:日期 + 各项代表值 */}
+          <div className="flex w-[240px] shrink-0 flex-col justify-center border-l border-ash-800 pl-6">
+            <div className="text-[11px] tracking-[0.25em] text-ash-400">上次跑分</div>
             {latest ? (
               <>
-                <div className="text-[11px] tracking-[0.25em] text-ash-400">上次总分</div>
-                {latest.total != null ? (
-                  <div className="num text-[44px] leading-tight font-semibold" style={{ color: scoreHeat(latest.total) }}>
-                    {fmtScore(latest.total)}
-                  </div>
-                ) : (
-                  <div className="py-2 text-[13px]">只跑了部分项目,不计总分</div>
-                )}
-                {latest.total != null && (
-                  <div className="mt-1 mb-2">
-                    <HeatScale score={latest.total} />
-                  </div>
-                )}
-                <div className="num text-xs text-ash-400">
-                  {fmtDate(latest.started_at)}
-                  {latest.partial && <span className="ml-2 text-warn">有大项被跳过</span>}
-                </div>
+                <div className="num mt-0.5 text-[15px]">{fmtDate(latest.started_at)}</div>
+                <dl className="mt-2 flex flex-col gap-1">
+                  {BENCH_ORDER.map((c) => {
+                    const s = headline(latest, c);
+                    return (
+                      <div key={c} className="flex items-baseline gap-2" title={s?.name}>
+                        <dt className="w-12 shrink-0 text-xs text-ash-400">{CATEGORY_NAMES[c]}</dt>
+                        <dd className="num min-w-0 truncate">
+                          {s ? (
+                            <>
+                              <span className="font-semibold text-ember">{fmtNumber(s.value)}</span>{" "}
+                              <span className="text-xs text-ash-400">{s.unit}</span>
+                            </>
+                          ) : (
+                            <span className="text-xs text-ash-600">没测</span>
+                          )}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
                 <button
                   className="mt-2 self-start text-xs text-ember hover:text-heat-3"
                   onClick={() => onOpenResult(latest)}
@@ -159,10 +163,7 @@ export default function HomePage(props: Props) {
                 </button>
               </>
             ) : (
-              <>
-                <div className="text-[11px] tracking-[0.25em] text-ash-400">上次总分</div>
-                <div className="mt-1 text-ash-400">还没有跑分记录</div>
-              </>
+              <div className="mt-1 text-ash-400">还没有跑分记录</div>
             )}
           </div>
         </div>
@@ -216,7 +217,7 @@ export default function HomePage(props: Props) {
       )}
       <div className="grid grid-cols-2 gap-4">
         {info ? (
-          <Cards info={info} catScore={catScore} />
+          <Cards info={info} lastOf={lastOf} />
         ) : (
           !infoError && [0, 1, 2, 3].map((i) => <HardwareCardSkeleton key={i} />)
         )}
@@ -225,7 +226,7 @@ export default function HomePage(props: Props) {
   );
 }
 
-function Cards({ info, catScore }: { info: HardwareInfo; catScore: (c: Category) => number | null }) {
+function Cards({ info, lastOf }: { info: HardwareInfo; lastOf: (c: Category) => SubResult | undefined }) {
   const err = (s: string) => info.errors.find((e) => e.section === s || e.section === "全部")?.message;
   const cpu = info.cpu;
   const mem = info.memory;
@@ -251,7 +252,7 @@ function Cards({ info, catScore }: { info: HardwareInfo; catScore: (c: Category)
         title="处理器"
         model={orUnknown(cpu?.name)}
         error={err("处理器")}
-        lastScore={catScore("cpu")}
+        last={lastOf("cpu")}
         params={[
           ["核心 / 线程", orUnknown(cpu ? fmtCoresThreads(cpu.cores, cpu.threads) : null)],
           ["最大频率", orUnknown(mapOr(cpu?.max_mhz, fmtMhz))],
@@ -264,7 +265,7 @@ function Cards({ info, catScore }: { info: HardwareInfo; catScore: (c: Category)
         title="显卡"
         model={orUnknown(gpu?.name)}
         error={err("显卡")}
-        lastScore={catScore("gpu")}
+        last={lastOf("gpu")}
         params={[
           ["显存", orUnknown(mapOr(gpu?.vram_bytes, fmtVram))],
           ["厂商", orUnknown(gpu?.vendor)],
@@ -282,7 +283,7 @@ function Cards({ info, catScore }: { info: HardwareInfo; catScore: (c: Category)
             : UNKNOWN
         }
         error={err("内存")}
-        lastScore={catScore("memory")}
+        last={lastOf("memory")}
         params={[
           ["通道", orUnknown(mapOr(mem?.channels, (c) => `${c}(推测)`))],
           ["条数", modText],
@@ -295,7 +296,7 @@ function Cards({ info, catScore }: { info: HardwareInfo; catScore: (c: Category)
         title="硬盘"
         model={orUnknown(disk?.model)}
         error={err("硬盘")}
-        lastScore={catScore("disk")}
+        last={lastOf("disk")}
         params={[
           ["容量", orUnknown(mapOr(disk?.size_bytes, fmtDecimal))],
           ["类型", orUnknown(disk?.media)],

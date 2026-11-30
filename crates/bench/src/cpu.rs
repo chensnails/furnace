@@ -62,7 +62,6 @@ pub fn run(
         category: Category::Cpu,
         name: Category::Cpu.name().into(),
         subtests,
-        score: None,
         skipped: None,
         detail: Some(format!("多核测试使用 {threads} 个线程")),
     })

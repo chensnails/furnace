@@ -13,7 +13,7 @@
   --color-ash-400: #9a8f88;
   --color-ink: #f5efe9;
 
-  /* 火色温标:暗炉 → 炉火 → 白热,分数和进度都按这条色带取色 */
+  /* 炉温色带:暗炉 → 炉火 → 白热;进度条按它升温,heat-3 当次强调色 */
   --color-heat-0: #4a1208;
   --color-heat-1: #96240c;
   --color-heat-2: #ff6a1a;
@@ -128,7 +128,7 @@ body {
   cursor: not-allowed;
 }
 
-/* 温标刻度:进度条和分数条底下的细刻度 */
+/* 进度条底下的细刻度 */
 .ticks {
   background-image: repeating-linear-gradient(
     90deg,

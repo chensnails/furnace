@@ -99,7 +99,6 @@ fn skipped(reason: impl Into<String>) -> CategoryResult {
         category: Category::Gpu,
         name: Category::Gpu.name().into(),
         subtests: Vec::new(),
-        score: None,
         skipped: Some(reason.into()),
         detail: None,
     }
@@ -153,7 +152,6 @@ pub fn run(
         category: Category::Gpu,
         name: Category::Gpu.name().into(),
         subtests: vec![compute_sub, render_sub],
-        score: None,
         skipped: None,
         detail: Some(name),
     })

@@ -1,11 +1,10 @@
 import { useState } from "react";
 import type { BenchRecord } from "../lib/api";
 import { api } from "../lib/api";
-import { UNKNOWN, fmtDate, fmtDuration, fmtScore } from "../lib/format";
-import { barMax, scoreHeat } from "../lib/heat";
+import { UNKNOWN, fmtDate, fmtDuration } from "../lib/format";
 import { renderShareImage } from "../lib/shareImage";
-import HeatScale from "../components/HeatScale";
 import CategoryBlock from "../components/CategoryBlock";
+import { BENCH_ORDER } from "../components/BenchOptionsPanel";
 import { IconAlert, IconArrowLeft, IconFile, IconImage } from "../components/Icons";
 import { useToast } from "../components/Toast";
 
@@ -17,8 +16,11 @@ interface Props {
 export default function ResultPage({ record, back }: Props) {
   const toast = useToast();
   const [busy, setBusy] = useState<"png" | "json" | null>(null);
-  const max = barMax(record.categories.map((c) => c.score));
   const duration = fmtDuration(record.started_at, record.finished_at);
+  // 固定按 处理器 → 内存 → 硬盘 → 显卡 排
+  const cats = BENCH_ORDER.map((c) => record.categories.find((x) => x.category === c)).filter(
+    (c): c is NonNullable<typeof c> => c != null,
+  );
 
   async function exportFile(kind: "png" | "json") {
     setBusy(kind);
@@ -52,7 +54,7 @@ export default function ResultPage({ record, back }: Props) {
   ];
 
   return (
-    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-5 px-6 pt-5 pb-4">
+    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-5 pb-4">
       {back && (
         <button
           className="flex items-center gap-1.5 self-start text-xs text-ash-400 hover:text-ink"
@@ -63,62 +65,33 @@ export default function ResultPage({ record, back }: Props) {
         </button>
       )}
 
-      {/* 总分 */}
-      <section className="relative flex items-end gap-6 overflow-hidden rounded-md border border-ash-800 bg-ash-900 px-6 py-5">
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background: `radial-gradient(50% 140% at 12% 120%, color-mix(in srgb, ${
-              record.total != null ? scoreHeat(record.total) : "#3a302b"
-            } 22%, transparent), transparent 70%)`,
-          }}
-        />
-        <div className="relative min-w-0 flex-1">
-          <div className="text-[11px] tracking-[0.25em] text-ash-400">总分</div>
-          {record.total != null ? (
-            <>
-              <div className="flex flex-wrap items-baseline gap-x-4">
-                <div
-                  className="num text-[84px] leading-[0.95] font-semibold tracking-tight"
-                  style={{ color: scoreHeat(record.total) }}
-                >
-                  {fmtScore(record.total)}
-                </div>
-                {record.partial && <div className="text-warn">有大项被跳过,按其余大项计算</div>}
-              </div>
-              <div className="mt-2 max-w-[340px]">
-                <HeatScale score={record.total} />
-              </div>
-            </>
-          ) : (
-            <div className="py-3">
-              <div className="text-[26px] font-semibold">只跑了部分项目,不计总分</div>
-              <div className="mt-1 text-ash-400">四个大项都跑完才算总分,下面是各项单独的分数</div>
-            </div>
-          )}
-          <div className="num mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ash-400">
+      {/* 标题行 */}
+      <section className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-[22px] font-semibold tracking-wide">跑分结果</h1>
+          <div className="num mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ash-400">
             <span>{fmtDate(record.started_at)}</span>
             {duration && <span>用时 {duration}</span>}
-            <span>评分版本 {record.score_version}</span>
+            <span>测试方法版本 {record.bench_version}</span>
             <span>炉大师 {record.app_version}</span>
           </div>
         </div>
-        <div className="relative flex shrink-0 flex-col gap-2">
+        <div className="flex shrink-0 gap-2">
           <button
-            className="btn-forge flex items-center justify-center gap-2 rounded-md px-5 py-2.5 font-semibold"
-            onClick={() => exportFile("png")}
-            disabled={busy != null}
-          >
-            <IconImage className="h-4 w-4" />
-            {busy === "png" ? "正在保存…" : "保存分享图"}
-          </button>
-          <button
-            className="flex items-center justify-center gap-2 rounded-md border border-ash-700 px-5 py-2 text-ash-400 transition-colors hover:border-ash-600 hover:text-ink disabled:opacity-50"
+            className="flex items-center justify-center gap-2 rounded-md border border-ash-700 px-4 py-2 text-ash-400 transition-colors hover:border-ash-600 hover:text-ink disabled:opacity-50"
             onClick={() => exportFile("json")}
             disabled={busy != null}
           >
             <IconFile className="h-4 w-4" />
             {busy === "json" ? "正在导出…" : "导出 JSON"}
+          </button>
+          <button
+            className="btn-forge flex items-center justify-center gap-2 rounded-md px-5 py-2 font-semibold"
+            onClick={() => exportFile("png")}
+            disabled={busy != null}
+          >
+            <IconImage className="h-4 w-4" />
+            {busy === "png" ? "正在保存…" : "保存分享图"}
           </button>
         </div>
       </section>
@@ -137,20 +110,15 @@ export default function ResultPage({ record, back }: Props) {
         </div>
       )}
 
-      {/* 大项 */}
-      <section>
-        <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
-          <h2 className="font-semibold">各项分数</h2>
-          <span className="text-xs text-ash-400">
-            参考机每个子项 = 1000 分(条上的竖线),分数越高越好。点开看原始数据。
-          </span>
-        </div>
-        <div className="flex flex-col gap-2">
-          {record.categories.map((c) => (
-            <CategoryBlock key={c.category} result={c} max={max} />
-          ))}
-        </div>
-      </section>
+      {/* 四个大项各一块 */}
+      <div className="grid grid-cols-2 items-start gap-3">
+        {cats.map((c) => (
+          <CategoryBlock key={c.category} result={c} />
+        ))}
+      </div>
+      <p className="text-xs text-ash-600">
+        每项是 3 轮的中位数。各项单位不同,不折算、不相加;和别的电脑比,就拿同一项的数值直接比。
+      </p>
 
       {/* 配置摘要 */}
       <section className="rounded-md border border-ash-800 px-4 py-3">

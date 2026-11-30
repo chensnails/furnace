@@ -1,14 +1,12 @@
 [package]
 name = "bench"
-description = "各项跑分与计分(纯库,不依赖 Tauri)"
+description = "各项跑分(纯库,不依赖 Tauri)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-# 读计分参考值 reference.json
-serde_json = "1"
 # 显卡跑分;只开 DX12 后端和 WGSL,不带 Vulkan/GL/Metal,省体积
 wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
 # wgpu 的接口是 async 的,跑分在普通线程里用它阻塞等结果

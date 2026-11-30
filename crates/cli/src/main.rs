@@ -117,49 +117,43 @@ fn bench_cmd(args: &[String]) -> ExitCode {
             return ExitCode::from(130);
         }
     };
-    let (total, partial) = bench::score::total(&categories);
-
     if json {
         let out = serde_json::json!({
-            "score_version": bench::score::score_version(),
+            "bench_version": bench::BENCH_VERSION,
             "categories": categories,
-            "total": total,
-            "partial": partial,
         });
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     } else {
-        print_summary(&categories, total, partial);
+        print_summary(&categories);
     }
     ExitCode::SUCCESS
 }
 
-fn print_summary(categories: &[CategoryResult], total: Option<f64>, partial: bool) {
+fn print_summary(categories: &[CategoryResult]) {
     println!();
     for c in categories {
-        match (&c.skipped, c.score) {
-            (Some(reason), _) => println!("【{}】跳过:{reason}", c.name),
-            (None, Some(s)) => println!("【{}】{:.0} 分", c.name, s),
-            (None, None) => println!("【{}】(无参考值)", c.name),
+        match &c.skipped {
+            Some(reason) => println!("【{}】跳过:{reason}", c.name),
+            None => println!("【{}】", c.name),
         }
         if let Some(d) = &c.detail {
             println!("  {d}");
         }
         for s in &c.subtests {
             let rounds: Vec<String> = s.rounds.iter().map(|r| format!("{r:.2}")).collect();
+            let better = if s.lower_is_better {
+                "越低越好"
+            } else {
+                "越高越好"
+            };
             println!(
-                "  {:<22} {:>12.2} {:<6} {:>7} 分   [{}]",
+                "  {:<22} {:>12.2} {:<6} {better}   [{}]",
                 s.name,
                 s.value,
                 s.unit,
-                s.score.map_or("-".into(), |v| format!("{v:.0}")),
                 rounds.join(", ")
             );
         }
-    }
-    match total {
-        Some(t) if partial => println!("\n总分:{t:.0}(有大项被跳过,按其余大项计算)"),
-        Some(t) => println!("\n总分:{t:.0}"),
-        None => println!("\n只跑了部分大项,不计总分"),
     }
 }
 

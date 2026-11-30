@@ -91,14 +91,6 @@ export function fmtNumber(v: number): string {
   return v.toFixed(2);
 }
 
-export function fmtRaw(value: number, unit: string): string {
-  return `${fmtNumber(value)} ${unit}`;
-}
-
-export function fmtScore(score: number): string {
-  return Math.round(score).toString();
-}
-
 // ---------------------------------------------------------------- 时间
 
 /** 后端时间是本地时间 `2026-11-30 10:56:56`,界面只显示到分钟 */

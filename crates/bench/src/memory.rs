@@ -82,7 +82,6 @@ pub fn run(
         category: Category::Memory,
         name: Category::Memory.name().into(),
         subtests,
-        score: None,
         skipped: None,
         detail: Some(format!("带宽测试使用 {threads} 个线程")),
     })
@@ -93,7 +92,6 @@ fn skipped(reason: &str) -> CategoryResult {
         category: Category::Memory,
         name: Category::Memory.name().into(),
         subtests: Vec::new(),
-        score: None,
         skipped: Some(reason.into()),
         detail: None,
     }

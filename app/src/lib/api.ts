@@ -147,15 +147,14 @@ export interface SubResult {
   value: number;
   unit: string;
   lower_is_better: boolean;
+  /** 3 轮原始值 */
   rounds: number[];
-  score: number | null;
 }
 
 export interface CategoryResult {
   category: Category;
   name: string;
   subtests: SubResult[];
-  score: number | null;
   skipped: string | null;
   detail: string | null;
 }
@@ -180,15 +179,13 @@ export interface MachineSummary {
 export interface BenchRecord {
   id: string;
   app_version: string;
-  score_version: number;
+  /** 测试方法版本;不同版本的结果不能直接比 */
+  bench_version: number;
   started_at: string;
   finished_at: string;
   machine: MachineSummary;
+  /** 各项实测值。不折算分数、不汇总总分:单位各不相同,加在一起没有意义 */
   categories: CategoryResult[];
-  /** 只跑了部分大项时为 null */
-  total: number | null;
-  /** 有大项被跳过,总分按其余大项算 */
-  partial: boolean;
   warnings: string[];
 }
 

@@ -1,7 +1,7 @@
-//! 跑分与计分。
+//! 跑分。
 //!
 //! 四大项:CPU、内存、硬盘、显卡。每个子项先预热,再跑 3 轮取中位数;随时可取消,
-//! 取消在 1 秒内生效。计分规则见 `docs/scoring.md`。
+//! 取消在 1 秒内生效。只给各项实测值,不折算分数、不汇总总分;测试方法见 `docs/benchmarks.md`。
 
 mod affinity;
 pub mod cpu;
@@ -11,10 +11,13 @@ pub mod memory;
 mod model;
 pub mod precheck;
 mod runner;
-pub mod score;
 
 pub use model::*;
 pub use runner::{Cancelled, run};
+
+/// 测试方法版本。改了任何一项的测试负载或计时口径就加一,
+/// 新旧版本测出来的数不能直接比,界面对比时会提示。
+pub const BENCH_VERSION: u32 = 1;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
