@@ -1,0 +1,205 @@
+//! 纯文本配置单:命令行输出和界面上"一键复制全部配置"共用这一份,保证两边一致。
+
+use crate::HardwareInfo;
+use crate::parse::{format_binary, format_decimal, format_vram};
+use std::fmt::Write;
+
+const UNKNOWN: &str = "未知";
+
+fn or_unknown(v: Option<String>) -> String {
+    v.unwrap_or_else(|| UNKNOWN.to_string())
+}
+
+fn line(out: &mut String, label: &str, value: Option<String>) {
+    let _ = writeln!(out, "  {label}:{}", or_unknown(value));
+}
+
+/// 生成纯文本配置单。
+pub fn to_text(info: &HardwareInfo) -> String {
+    let mut o = String::new();
+
+    o.push_str("【处理器】\n");
+    match &info.cpu {
+        Some(c) => {
+            line(&mut o, "型号", c.name.clone());
+            line(&mut o, "厂商", c.vendor.clone());
+            line(
+                &mut o,
+                "核心 / 线程",
+                match (c.cores, c.threads) {
+                    (Some(a), Some(b)) => Some(format!("{a} 核 / {b} 线程")),
+                    (None, Some(b)) => Some(format!("未知 / {b} 线程")),
+                    (Some(a), None) => Some(format!("{a} 核 / 未知")),
+                    (None, None) => None,
+                },
+            );
+            line(&mut o, "基础频率", c.base_mhz.map(mhz));
+            line(&mut o, "最大频率", c.max_mhz.map(mhz));
+            line(
+                &mut o,
+                "缓存",
+                (!c.caches.is_empty()).then(|| {
+                    c.caches
+                        .iter()
+                        .map(|k| format!("L{} {} {} × {}", k.level, k.kind, k.count, kb(k.size_kb)))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                }),
+            );
+            line(
+                &mut o,
+                "指令集",
+                (!c.features.is_empty()).then(|| c.features.join(" ")),
+            );
+            line(&mut o, "插槽", c.socket.clone());
+        }
+        None => line(&mut o, "型号", None),
+    }
+
+    o.push_str("【主板】\n");
+    match &info.motherboard {
+        Some(b) => {
+            line(&mut o, "厂商", b.manufacturer.clone());
+            line(&mut o, "型号", b.product.clone());
+            line(
+                &mut o,
+                "BIOS",
+                match (&b.bios_vendor, &b.bios_version) {
+                    (Some(v), Some(ver)) => Some(format!("{v} {ver}")),
+                    (v, ver) => v.clone().or(ver.clone()),
+                },
+            );
+            line(&mut o, "BIOS 日期", b.bios_date.clone());
+        }
+        None => line(&mut o, "型号", None),
+    }
+
+    o.push_str("【内存】\n");
+    match &info.memory {
+        Some(m) => {
+            line(&mut o, "总容量", m.total_bytes.map(format_binary));
+            line(
+                &mut o,
+                "通道",
+                m.channels.clone().map(|c| format!("{c}(推测)")),
+            );
+            for (i, md) in m.modules.iter().enumerate() {
+                let mut parts = vec![
+                    or_unknown(md.capacity_bytes.map(format_binary)),
+                    or_unknown(md.kind.clone()),
+                ];
+                if let Some(c) = md.configured_mts {
+                    parts.push(format!("运行 {c} MT/s"));
+                }
+                if let Some(r) = md.rated_mts {
+                    parts.push(format!("标称 {r} MT/s"));
+                }
+                parts.push(or_unknown(md.manufacturer.clone()));
+                if let Some(p) = &md.part_number {
+                    parts.push(p.clone());
+                }
+                let slot = md
+                    .slot
+                    .clone()
+                    .unwrap_or_else(|| format!("第 {} 条", i + 1));
+                let _ = writeln!(o, "  {slot}:{}", parts.join(" · "));
+            }
+        }
+        None => line(&mut o, "总容量", None),
+    }
+
+    o.push_str("【显卡】\n");
+    if info.gpus.is_empty() {
+        line(&mut o, "型号", None);
+    }
+    for g in &info.gpus {
+        let _ = writeln!(
+            o,
+            "  {}:显存 {} · 驱动 {} · 驱动日期 {}",
+            or_unknown(g.name.clone()),
+            or_unknown(g.vram_bytes.map(format_vram)),
+            or_unknown(g.driver_version.clone()),
+            or_unknown(g.driver_date.clone()),
+        );
+    }
+
+    o.push_str("【硬盘】\n");
+    if info.disks.is_empty() {
+        line(&mut o, "型号", None);
+    }
+    for d in &info.disks {
+        let _ = writeln!(
+            o,
+            "  {}:{} · {} · {} · {}",
+            or_unknown(d.model.clone()),
+            or_unknown(d.size_bytes.map(format_decimal)),
+            or_unknown(d.media.clone()),
+            or_unknown(d.bus.clone()),
+            or_unknown(d.health.clone()),
+        );
+    }
+
+    o.push_str("【显示器】\n");
+    if info.displays.is_empty() {
+        line(&mut o, "型号", None);
+    }
+    for d in &info.displays {
+        let res = match (d.width, d.height) {
+            (Some(w), Some(h)) => Some(format!("{w}×{h}")),
+            _ => None,
+        };
+        let _ = writeln!(
+            o,
+            "  {}{}:{} · {} · {}",
+            or_unknown(d.name.clone()),
+            if d.primary { "(主)" } else { "" },
+            or_unknown(res),
+            or_unknown(d.refresh_hz.map(|r| format!("{r} Hz"))),
+            or_unknown(d.diagonal_inch.map(|i| format!("{i:.1} 英寸"))),
+        );
+    }
+
+    o.push_str("【系统】\n");
+    match &info.os {
+        Some(s) => {
+            line(&mut o, "版本", s.name.clone());
+            line(&mut o, "功能更新", s.display_version.clone());
+            line(&mut o, "内部版本", s.build.clone());
+            line(&mut o, "位数", s.arch.clone());
+            line(&mut o, "安装日期", s.install_date.clone());
+        }
+        None => line(&mut o, "版本", None),
+    }
+
+    o.push_str("【电池】\n");
+    match &info.battery {
+        Some(b) => {
+            line(&mut o, "名称", b.name.clone());
+            line(&mut o, "设计容量", b.design_mwh.map(|v| format!("{v} mWh")));
+            line(&mut o, "满充容量", b.full_mwh.map(|v| format!("{v} mWh")));
+            line(&mut o, "损耗", b.wear_percent.map(|v| format!("{v:.1}%")));
+        }
+        None => o.push_str("  无电池\n"),
+    }
+
+    if !info.errors.is_empty() {
+        o.push_str("【读取失败】\n");
+        for e in &info.errors {
+            let _ = writeln!(o, "  {}:{}", e.section, e.message);
+        }
+    }
+    let _ = writeln!(o, "\n由 炉大师 生成 · {}", info.collected_at);
+    o
+}
+
+fn mhz(v: u32) -> String {
+    format!("{:.2} GHz", v as f64 / 1000.0)
+}
+
+fn kb(v: u32) -> String {
+    if v >= 1024 && v.is_multiple_of(1024) {
+        format!("{} MB", v / 1024)
+    } else {
+        format!("{v} KB")
+    }
+}

@@ -1,4 +1,31 @@
 //! 硬件配置检测。
 //!
-//! M1 实现:CPU、主板、内存、显卡、硬盘、显示器、系统、电池。
-//! 每一项独立采集,读不到的标为"未知",不影响其他项。
+//! 每一项独立采集,任何一项失败只把那一项记为"未知"(字段为 `None` / 列表为空),
+//! 错误写进 [`HardwareInfo::errors`],不影响其他项。序列号类信息一律不采集。
+
+mod model;
+pub mod parse;
+mod text;
+#[cfg(windows)]
+mod win;
+
+pub use model::*;
+pub use text::to_text;
+
+/// 采集本机全部硬件信息。各项并行采集,目标总耗时 < 2 秒。
+pub fn collect() -> HardwareInfo {
+    #[cfg(windows)]
+    {
+        win::collect()
+    }
+    #[cfg(not(windows))]
+    {
+        HardwareInfo {
+            errors: vec![CollectError {
+                section: "全部".into(),
+                message: "当前只支持 Windows".into(),
+            }],
+            ..Default::default()
+        }
+    }
+}

@@ -1,0 +1,145 @@
+//! 数据模型。所有"可能读不到"的字段都是 `Option`,读不到就是 `None`,界面上显示"未知"。
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct HardwareInfo {
+    pub cpu: Option<Cpu>,
+    pub motherboard: Option<Motherboard>,
+    pub memory: Option<Memory>,
+    pub gpus: Vec<Gpu>,
+    pub disks: Vec<Disk>,
+    pub displays: Vec<Display>,
+    pub os: Option<Os>,
+    /// 台式机没有电池,为 `None`
+    pub battery: Option<Battery>,
+    /// 采集失败的项和原因
+    pub errors: Vec<CollectError>,
+    /// 采集时间(本地时间,`YYYY-MM-DD HH:MM:SS`)
+    pub collected_at: String,
+    /// 采集耗时(毫秒)
+    pub elapsed_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CollectError {
+    pub section: String,
+    pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Cpu {
+    pub name: Option<String>,
+    pub vendor: Option<String>,
+    pub cores: Option<u32>,
+    pub threads: Option<u32>,
+    pub base_mhz: Option<u32>,
+    pub max_mhz: Option<u32>,
+    pub caches: Vec<Cache>,
+    /// 支持的指令集,如 `AVX2`、`AVX-512F`
+    pub features: Vec<String>,
+    pub socket: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Cache {
+    /// 1 / 2 / 3
+    pub level: u8,
+    /// `数据` / `指令` / `统一`
+    pub kind: String,
+    /// 单个缓存的大小(KB)
+    pub size_kb: u32,
+    /// 同样的缓存有几份(比如 L1 每个核心一份)
+    pub count: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Motherboard {
+    pub manufacturer: Option<String>,
+    pub product: Option<String>,
+    pub bios_vendor: Option<String>,
+    pub bios_version: Option<String>,
+    /// `YYYY-MM-DD`
+    pub bios_date: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Memory {
+    pub total_bytes: Option<u64>,
+    /// 通道推测,如 `双通道`
+    pub channels: Option<String>,
+    pub modules: Vec<MemoryModule>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct MemoryModule {
+    pub slot: Option<String>,
+    pub capacity_bytes: Option<u64>,
+    /// `DDR4` / `DDR5` 等
+    pub kind: Option<String>,
+    /// 内存条标称(JEDEC)速率,MT/s
+    pub rated_mts: Option<u32>,
+    /// 当前实际运行速率,MT/s
+    pub configured_mts: Option<u32>,
+    pub manufacturer: Option<String>,
+    pub part_number: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Gpu {
+    pub name: Option<String>,
+    pub vendor: Option<String>,
+    /// 专用显存(取自 DXGI,不受 WMI 4GB 上限影响)
+    pub vram_bytes: Option<u64>,
+    pub driver_version: Option<String>,
+    /// `YYYY-MM-DD`
+    pub driver_date: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Disk {
+    pub model: Option<String>,
+    pub size_bytes: Option<u64>,
+    /// `SSD` / `HDD`
+    pub media: Option<String>,
+    /// `NVMe` / `SATA` / `USB` 等
+    pub bus: Option<String>,
+    /// `健康` / `警告` / `异常`
+    pub health: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Display {
+    pub name: Option<String>,
+    /// EDID 里的三字母厂商代码,如 `GSM`
+    pub manufacturer: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub refresh_hz: Option<u32>,
+    /// 对角线尺寸(英寸),从 EDID 算
+    pub diagonal_inch: Option<f32>,
+    pub primary: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Os {
+    /// 如 `Windows 11 Pro`
+    pub name: Option<String>,
+    /// 如 `24H2`
+    pub display_version: Option<String>,
+    /// 如 `26100.2314`
+    pub build: Option<String>,
+    /// `YYYY-MM-DD`
+    pub install_date: Option<String>,
+    /// `64 位` / `ARM64` 等
+    pub arch: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Battery {
+    pub name: Option<String>,
+    pub design_mwh: Option<u32>,
+    pub full_mwh: Option<u32>,
+    /// 损耗百分比,0~100
+    pub wear_percent: Option<f32>,
+}
