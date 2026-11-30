@@ -1,22 +1,20 @@
 //! 历史记录:每次跑分一个 JSON 文件。
 //!
-//! - 安装版存 `%APPDATA%\furnace\history\`
-//! - 便携版(exe 旁边没有安装器生成的 `uninstall.exe`)存 exe 同目录的 `data\history\`
+//! - 默认存 `%APPDATA%\furnace\history\`:exe 放在"下载"之类的地方,旁边不会多出文件夹
+//! - exe 旁边有 `data` 文件夹时改存 `data\history\`:想放 U 盘随身带、数据跟着走,手动建这个文件夹就行
 
 use bench::BenchRecord;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 fn dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let exe_dir = std::env::current_exe()
+    let portable = std::env::current_exe()
         .ok()
-        .and_then(|p| p.parent().map(PathBuf::from));
-    let installed = exe_dir
-        .as_ref()
-        .is_some_and(|d| d.join("uninstall.exe").exists());
-    let base = match exe_dir {
-        Some(d) if !installed => d.join("data"),
-        _ => app
+        .and_then(|p| p.parent().map(|d| d.join("data")))
+        .filter(|d| d.is_dir());
+    let base = match portable {
+        Some(d) => d,
+        None => app
             .path()
             .data_dir()
             .map_err(|e| format!("找不到 AppData 目录:{e}"))?

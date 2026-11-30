@@ -84,4 +84,4 @@ SHA-256、素数筛、LZ 压缩都是手写的纯软件实现，不调用 CPU �
 
 ## 结果文件
 
-每次跑分保存一个 JSON（安装版在 `%APPDATA%\furnace\history\`，便携版在程序旁边的 `data\history\`），结构见 [`crates/bench/src/model.rs`](../crates/bench/src/model.rs) 的 `BenchRecord`。里面有：每个子项的中位数和 3 轮原始值、测的是哪块盘 / 哪块显卡 / 几个线程、跑分时的配置摘要（不含任何序列号）、测试方法版本。
+每次跑分保存一个 JSON（默认在 `%APPDATA%\furnace\history\`；exe 旁边有 `data` 文件夹时存到 `data\history\`），结构见 [`crates/bench/src/model.rs`](../crates/bench/src/model.rs) 的 `BenchRecord`。里面有：每个子项的中位数和 3 轮原始值、测的是哪块盘 / 哪块显卡 / 几个线程、跑分时的配置摘要（不含任何序列号）、测试方法版本。

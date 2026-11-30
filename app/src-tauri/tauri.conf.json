@@ -26,8 +26,7 @@
     }
   },
   "bundle": {
-    "active": true,
-    "targets": ["nsis"],
+    "active": false,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -36,14 +35,6 @@
     ],
     "publisher": "furnace contributors",
     "copyright": "MIT License",
-    "shortDescription": "开源、无广告、不联网的电脑配置查看与跑分工具",
-    "windows": {
-      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
-      "nsis": {
-        "languages": ["SimpChinese"],
-        "displayLanguageSelector": false,
-        "installMode": "currentUser"
-      }
-    }
+    "shortDescription": "开源、无广告、不联网的电脑配置查看与跑分工具"
   }
 }

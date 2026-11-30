@@ -22,7 +22,7 @@
 - **一句话**：打开就能看全配置，点一下就能跑分，没有广告、没有捆绑、不联网。
 - **目标用户**：装机、买二手电脑验机、想知道自己电脑几斤几两的普通用户。
 - **平台**：v1 只做 Windows 10/11 x64。代码结构上把 Windows 相关部分隔离，以后可加 Linux。
-- **体积目标**：安装包 ≤ 15 MB，便携版单 exe ≤ 20 MB。
+- **体积目标**：单个 exe ≤ 20 MB（不做安装包）。
 - **分发**：GitHub Releases，开源，不上架应用商店。
 
 ### 名字与免责
@@ -185,14 +185,14 @@ HardwareInfo
 | `list_history()` / `delete_history(id)` | 历史记录 |
 | `export_result(id, format)` | 导出 JSON / PNG |
 
-历史记录存 `%APPDATA%\furnace\history\*.json`；便携版存 exe 同目录的 `data\`。
+历史记录存 `%APPDATA%\furnace\history\*.json`；exe 旁边有 `data` 文件夹时改存 `data\history\`（放 U 盘随身带用）。
 
 ---
 
 ## 7. 打包与发布
 
-- Tauri bundler 出 **NSIS 安装包**；另外出**便携版单 exe**。
-- WebView2：Win11 自带；安装包内嵌 WebView2 bootstrapper（下载式），便携版启动时检测不到就提示去装。
+- **只发一个 exe，不做安装包**（2026-11-30 改定）：下载双击就能用，不想用直接删。
+- WebView2：Win11 自带；启动时检测不到就弹窗提示去微软官网装。
 - 没有代码签名证书，用户下载会弹 SmartScreen，README 里写清楚怎么"仍要运行"，并给出 SHA-256 校验值。
 - GitHub Actions：push tag `v*` 自动在 `windows-latest` 上构建并发 Release。
 - Release 体积超过第 1 节目标时要报出来，找原因。
@@ -242,8 +242,8 @@ HardwareInfo
 - **验收**：分享图里没有序列号；历史对比逐项显示涨跌。
 
 ### M8 — 打包发布
-- 安装包 + 便携版；Release workflow；README（含免责声明、截图、SmartScreen 说明、校验值）。
-- **验收**：在一台干净的 Win10 和 Win11 上都能装、能跑；体积达标。
+- 单个 exe；Release workflow；README（含截图、SmartScreen 说明、校验值）。
+- **验收**：在一台干净的 Win10 和 Win11 上双击 exe 都能跑；体积达标。
 
 ---
 

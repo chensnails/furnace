@@ -1,4 +1,4 @@
-# 推送 v* 标签时自动打包并发布到 Releases:安装版、便携版、SHA256 校验值
+# 推送 v* 标签时自动打包并发布到 Releases:单个 exe + SHA256 校验值
 name: Release
 
 on:
@@ -46,25 +46,21 @@ jobs:
             Write-Output "::error::标签版本 $version 和 tauri.conf.json 里的 $conf 不一致"
             exit 1
           }
+          # 只发一个 exe,下载就能运行,不做安装包
           New-Item -ItemType Directory -Force out | Out-Null
-          $setup = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          Copy-Item $setup.FullName "out/furnace_${version}_x64-setup.exe"
-          Copy-Item target/release/furnace.exe "out/furnace_${version}_x64-portable.exe"
+          $exe = "out/furnace_${version}_x64.exe"
+          Copy-Item target/release/furnace.exe $exe
 
-          # 体积目标:安装包 ≤ 15 MB,便携版 ≤ 20 MB,超了就在构建摘要里标出来
-          $limits = @{ "setup" = 15MB; "portable" = 20MB }
-          foreach ($f in Get-ChildItem out/*.exe) {
-            $kind = if ($f.Name -like "*setup*") { "setup" } else { "portable" }
-            $mb = [math]::Round($f.Length / 1MB, 2)
-            Write-Output "$($f.Name):$mb MB"
-            if ($f.Length -gt $limits[$kind]) {
-              Write-Output "::warning::$($f.Name) 有 $mb MB,超过体积目标"
-            }
+          # 体积目标 ≤ 20 MB,超了就在构建摘要里标出来
+          $f = Get-Item $exe
+          $mb = [math]::Round($f.Length / 1MB, 2)
+          Write-Output "$($f.Name):$mb MB"
+          if ($f.Length -gt 20MB) {
+            Write-Output "::warning::$($f.Name) 有 $mb MB,超过 20 MB 的体积目标"
           }
 
-          Get-ChildItem out/*.exe | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
-          } | Set-Content -Encoding ascii out/SHA256SUMS.txt
+          "{0}  {1}" -f (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower(), $f.Name |
+            Set-Content -Encoding ascii out/SHA256SUMS.txt
           Get-Content out/SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v2

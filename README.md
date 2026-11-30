@@ -102,29 +102,23 @@
 
 - 没有任何联网代码：没有统计、没有遥测、没有自动更新、没有广告、没有云端排行
 - 不采集序列号
-- 跑分记录只存在你自己的电脑上（安装版在 `%APPDATA%\furnace\`，便携版在程序旁边的 `data\`）
+- 跑分记录只存在你自己的电脑上，在 `%APPDATA%\furnace\`；想放 U 盘随身带，在 exe 旁边建一个 `data` 文件夹，记录就改存到那里
 
-唯一和网络沾边的一处：便携版在没有 WebView2 的电脑上启动时会弹窗提示，你点"确定"才会用浏览器打开微软的下载页，程序本身不发任何请求。代码都在这里，可以自己查。
+唯一和网络沾边的一处：在没有 WebView2 的电脑上启动时会弹窗提示，你点"确定"才会用浏览器打开微软的下载页，程序本身不发任何请求。代码都在这里，可以自己查。
 
 ## 下载
 
-到 [Releases](../../releases) 下载：
+到 [Releases](../../releases) 下载 `furnace_x.y.z_x64.exe`，**一个文件，不用安装，双击就能用**。不想用了直接删掉。
 
-| 文件 | 说明 |
-|---|---|
-| `furnace_x.y.z_x64-setup.exe` | 安装版 |
-| `furnace_x.y.z_x64-portable.exe` | 便携版，单个文件，双击就用，数据存在程序旁边 |
-| `SHA256SUMS.txt` | 校验值 |
-
-**系统要求**：Windows 10 / 11 64 位。需要 Microsoft Edge WebView2 运行时：Windows 11 自带；Windows 10 上安装版会自动装，便携版检测不到会提示去微软官网下载。
+**系统要求**：Windows 10 / 11 64 位。界面靠系统的 Microsoft Edge WebView2 运行时显示：Windows 11 自带，大多数 Windows 10 也已经随 Edge 装好了；检测不到时会弹窗提示去微软官网下载。
 
 **"Windows 已保护你的电脑"怎么办**：炉大师没有购买代码签名证书，第一次运行时 SmartScreen 会拦一下。点 **更多信息 → 仍要运行** 即可。不放心的话，先核对校验值：
 
 ```powershell
-Get-FileHash .\furnace_x.y.z_x64-portable.exe -Algorithm SHA256
+Get-FileHash .\furnace_x.y.z_x64.exe -Algorithm SHA256
 ```
 
-输出的值和 `SHA256SUMS.txt` 里对应那一行一致，就说明文件和这里发布的是同一个。
+输出的值和 Release 里 `SHA256SUMS.txt` 写的一致，就说明文件和这里发布的是同一个。
 
 ## 命令行
 
@@ -148,7 +142,7 @@ furnace-cli bench [cpu memory disk gpu]   跑分(默认全部)
 cd app
 pnpm install
 pnpm tauri dev        # 开发模式启动
-pnpm tauri build      # 打包
+pnpm tauri build      # 出 exe:target\release\furnace.exe
 ```
 
 提交前的检查（CI 也跑这几条）：
@@ -171,7 +165,7 @@ cd app; pnpm build
 | [`app/src`](app/src) | 界面（React + TypeScript + Tailwind） |
 | [`docs`](docs) | 测试方法说明 |
 
-技术选型：Tauri 2 用系统自带的 WebView2 显示界面，不打包浏览器内核，安装包只有几 MB；跑分全部用 Rust 写，没有垃圾回收造成的抖动；显卡测试走 wgpu + DirectX 12。
+技术选型：Tauri 2 用系统自带的 WebView2 显示界面，不打包浏览器内核，整个程序只有十几 MB；跑分全部用 Rust 写，没有垃圾回收造成的抖动；显卡测试走 wgpu + DirectX 12。
 
 ## 许可证
 
