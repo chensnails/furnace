@@ -167,10 +167,14 @@ fn summarize(info: &HardwareInfo, options: &BenchOptions, gpu: Option<String>) -
         .find(|d| letter.as_ref().is_some_and(|l| d.letters.contains(l)))
         .or(info.disks.first())
         .map(|d| {
+            let model = d.model.clone().unwrap_or_default();
             let size = d.size_bytes.map(format_decimal).unwrap_or_default();
-            format!("{} {size}", d.model.clone().unwrap_or_default())
-                .trim()
-                .to_string()
+            // 型号里已经带容量(如 "990 PRO 2TB")就不再重复写一遍
+            let squash = |s: &str| s.replace(' ', "").to_ascii_uppercase();
+            if !size.is_empty() && squash(&model).contains(&squash(&size)) {
+                return model;
+            }
+            format!("{model} {size}").trim().to_string()
         });
     MachineSummary {
         cpu: info.cpu.as_ref().and_then(|c| c.name.clone()),

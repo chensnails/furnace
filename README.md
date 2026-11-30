@@ -29,12 +29,10 @@
   <a href="#从源码构建">从源码构建</a>
 </p>
 
-<!-- 截图:docs/screenshots/ 下放 overview.png、detail.png、result.png、share.png 后取消注释
 <p align="center">
-  <img src="docs/screenshots/overview.png" width="49%">
-  <img src="docs/screenshots/result.png" width="49%">
+  <img src="docs/screenshots/overview.png" width="49%" alt="配置总览">
+  <img src="docs/screenshots/result.png" width="49%" alt="跑分结果">
 </p>
--->
 
 ---
 
@@ -66,6 +64,10 @@
 
 读不到的显示"未知"，不瞎编。**序列号一律不采集**，分享图里也不会出现。全部采集约 0.1 秒。
 
+<p align="center">
+  <img src="docs/screenshots/detail.png" width="80%" alt="配置详情">
+</p>
+
 ### 跑分
 
 | 大项 | 子项 | 单位 |
@@ -81,6 +83,14 @@
 - 结果存在本地，可以导出 JSON、保存分享图，历史记录里任选两次逐项对比
 
 每一项具体怎么测，写在 [测试方法说明](docs/benchmarks.md) 里。
+
+跑完一键保存分享图，发群里直接看：
+
+<p align="center">
+  <img src="docs/screenshots/share.png" width="80%" alt="分享图">
+</p>
+
+<sub>以上截图的数据来自 Ryzen 9 9950X + DDR5-6400 + RTX 4060 Ti + 990 PRO。</sub>
 
 ## 为什么没有总分
 
