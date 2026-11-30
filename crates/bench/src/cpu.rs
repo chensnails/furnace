@@ -83,6 +83,9 @@ fn rate<W: Work>(threads: usize, duration: Duration, cancel: &CancelToken) -> f6
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
+                if threads == 1 {
+                    crate::affinity::pin_current_thread_to_best_core();
+                }
                 let mut w = W::new();
                 let mut count = 0u64;
                 let mut check = 0u64;
@@ -373,6 +376,8 @@ struct FloatWork {
     a: Vec<f64>,
     b: Vec<f64>,
     c: Vec<f64>,
+    /// 初始位置;每个单元都从这里开始
+    pos0: Vec<[f64; 3]>,
     pos: Vec<[f64; 3]>,
     vel: Vec<[f64; 3]>,
     mass: Vec<f64>,
@@ -384,7 +389,7 @@ impl Work for FloatWork {
         let mut unit = || (rng.next() % 10_000) as f64 / 10_000.0;
         let a = (0..MAT_N * MAT_N).map(|_| unit() - 0.5).collect();
         let b = (0..MAT_N * MAT_N).map(|_| unit() - 0.5).collect();
-        let pos = (0..BODIES)
+        let pos0: Vec<[f64; 3]> = (0..BODIES)
             .map(|_| [unit() * 10.0, unit() * 10.0, unit() * 10.0])
             .collect();
         let vel = (0..BODIES).map(|_| [0.0; 3]).collect();
@@ -393,7 +398,8 @@ impl Work for FloatWork {
             a,
             b,
             c: vec![0.0; MAT_N * MAT_N],
-            pos,
+            pos: pos0.clone(),
+            pos0,
             vel,
             mass,
         }
@@ -401,9 +407,11 @@ impl Work for FloatWork {
 
     fn unit(&mut self) -> u64 {
         matmul_blocked(black_box(&self.a), black_box(&self.b), &mut self.c);
-        let e = nbody_step(&mut self.pos, &mut self.vel, &self.mass, 0.001);
-        // 每次从同一状态开始,避免天体越飞越散、计算量随时间变化
+        // 每个单元都从同一状态开始:位置和速度一起复位。只复位速度的话天体会越跑越近,
+        // 坐标差掉进非规格化浮点数,计算慢几十倍,分数随运行时长忽高忽低
+        self.pos.copy_from_slice(&self.pos0);
         self.vel.iter_mut().for_each(|v| *v = [0.0; 3]);
+        let e = nbody_step(&mut self.pos, &mut self.vel, &self.mass, 0.001);
         (self.c[MAT_N + 1] * 1e6) as i64 as u64 ^ (e * 1e6) as i64 as u64
     }
 }

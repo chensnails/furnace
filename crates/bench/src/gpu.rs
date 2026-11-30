@@ -248,9 +248,10 @@ impl Gpu {
         }
     }
 
-    fn wait(&self) {
+    /// 等某次提交做完;None 表示等全部做完
+    fn wait(&self, index: Option<wgpu::SubmissionIndex>) {
         let _ = self.device.poll(wgpu::PollType::Wait {
-            submission_index: None,
+            submission_index: index,
             timeout: Some(Duration::from_secs(30)),
         });
     }
@@ -265,6 +266,8 @@ impl Gpu {
             u64::from(WG_SIZE) * u64::from(WG_COUNT) * u64::from(ITERS) * FLOPS_PER_ITER;
         let start = Instant::now();
         let mut dispatches = 0u64;
+        // 始终有两批在 GPU 上排队:提交下一批之后才等上一批,GPU 不会因为等 CPU 提交而空转
+        let mut prev: Option<wgpu::SubmissionIndex> = None;
         while start.elapsed() < duration && !cancel.is_cancelled() {
             let mut enc = self
                 .device
@@ -277,10 +280,13 @@ impl Gpu {
                     pass.dispatch_workgroups(WG_COUNT, 1, 1);
                 }
             }
-            self.queue.submit([enc.finish()]);
-            self.wait();
+            let index = self.queue.submit([enc.finish()]);
+            if let Some(p) = prev.replace(index) {
+                self.wait(Some(p));
+            }
             dispatches += u64::from(DISPATCHES_PER_SUBMIT);
         }
+        self.wait(None);
         (dispatches * flops_per_dispatch) as f64 / start.elapsed().as_secs_f64() / 1e9
     }
 }
@@ -290,7 +296,7 @@ impl Gpu {
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 1080;
 /// 方块数量:每边 GRID 个,铺成一个立方阵
-const GRID: u32 = 48;
+const GRID: u32 = 64;
 const INSTANCES: u32 = GRID * GRID * GRID;
 /// 每次提交几帧再等
 const FRAMES_PER_SUBMIT: u32 = 4;
@@ -520,7 +526,9 @@ impl Gpu {
     fn render_fps(&self, s: &RenderSetup, duration: Duration, cancel: &CancelToken) -> f64 {
         let start = Instant::now();
         let mut frames = 0u64;
+        let mut prev: Option<wgpu::SubmissionIndex> = None;
         while start.elapsed() < duration && !cancel.is_cancelled() {
+            let mut last = None;
             for _ in 0..FRAMES_PER_SUBMIT {
                 // 动画按帧号走,不按真实时间,保证每台机器画的是同一串画面
                 let t = frames as f32 / 60.0;
@@ -561,11 +569,14 @@ impl Gpu {
                     pass.set_vertex_buffer(0, s.vertices.slice(..));
                     pass.draw(0..s.vertex_count, 0..INSTANCES);
                 }
-                self.queue.submit([enc.finish()]);
+                last = Some(self.queue.submit([enc.finish()]));
                 frames += 1;
             }
-            self.wait();
+            if let Some(p) = std::mem::replace(&mut prev, last) {
+                self.wait(Some(p));
+            }
         }
+        self.wait(None);
         frames as f64 / start.elapsed().as_secs_f64()
     }
 }

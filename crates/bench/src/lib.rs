@@ -3,6 +3,7 @@
 //! 四大项:CPU、内存、硬盘、显卡。每个子项先预热,再跑 3 轮取中位数;随时可取消,
 //! 取消在 1 秒内生效。计分规则见 `docs/scoring.md`。
 
+mod affinity;
 pub mod cpu;
 pub mod disk;
 pub mod gpu;

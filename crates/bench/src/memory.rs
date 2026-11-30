@@ -261,6 +261,18 @@ fn build_chain(bytes: usize) -> Option<Vec<usize>> {
 
 /// 指针追逐,返回每一跳的平均纳秒数
 fn latency_ns(chain: &[usize], duration: Duration, cancel: &CancelToken) -> f64 {
+    // 放到单独的线程里绑核跑:线程在核心间迁移会把缓存和 TLB 一起清掉,延迟忽高忽低
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            crate::affinity::pin_current_thread_to_best_core();
+            chase(chain, duration, cancel)
+        })
+        .join()
+        .unwrap_or(0.0)
+    })
+}
+
+fn chase(chain: &[usize], duration: Duration, cancel: &CancelToken) -> f64 {
     const BATCH: u64 = 200_000;
     let start = Instant::now();
     let mut p = 0usize;
