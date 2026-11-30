@@ -194,7 +194,7 @@ HardwareInfo
 - **只发一个 exe，不做安装包**（2026-11-30 改定）：下载双击就能用，不想用直接删。
 - WebView2：Win11 自带；启动时检测不到就弹窗提示去微软官网装。
 - 没有代码签名证书，用户下载会弹 SmartScreen，README 里写清楚怎么"仍要运行"，并给出 SHA-256 校验值。
-- GitHub Actions：push tag `v*` 自动在 `windows-latest` 上构建并发 Release。
+- 自动发版（2026-11-30 改定）：main 上 CI 通过后，`tauri.conf.json` 的版本号还没发布过就自动打包、打 `v` 标签、正式发布（不出草稿）。发新版 = 改版本号（tauri.conf.json、Cargo.toml、app/package.json 三处一致）再推到 main。
 - Release 体积超过第 1 节目标时要报出来，找原因。
 
 ---
