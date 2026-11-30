@@ -4,12 +4,21 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct HardwareInfo {
+    /// 整机型号(品牌机、笔记本才有意义;组装机通常是占位符,为 None)
+    #[serde(default)]
+    pub computer: Option<Computer>,
     pub cpu: Option<Cpu>,
     pub motherboard: Option<Motherboard>,
     pub memory: Option<Memory>,
     pub gpus: Vec<Gpu>,
     pub disks: Vec<Disk>,
     pub displays: Vec<Display>,
+    /// 物理网卡(不含虚拟网卡;不采集 MAC 地址)
+    #[serde(default)]
+    pub network: Vec<NetAdapter>,
+    /// 声卡(不含虚拟声卡)
+    #[serde(default)]
+    pub audio: Vec<AudioDevice>,
     pub os: Option<Os>,
     /// 台式机没有电池,为 `None`
     pub battery: Option<Battery>,
@@ -25,6 +34,26 @@ pub struct HardwareInfo {
 pub struct CollectError {
     pub section: String,
     pub message: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Computer {
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct NetAdapter {
+    pub name: Option<String>,
+    /// 网线插着 / 无线连着
+    pub connected: bool,
+    /// 当前连接速率(Mbps),没连上为 None
+    pub speed_mbps: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct AudioDevice {
+    pub name: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

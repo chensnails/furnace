@@ -377,6 +377,29 @@ pub fn monitor_registry_path(interface_path: &str) -> Option<String> {
     ))
 }
 
+/// 设备是不是实体硬件:看 PnP 设备路径的总线前缀。`ROOT\`(软件虚拟的)、`BTH\`(蓝牙个人局域网)、
+/// `SWD\` 等都不算;PCI、USB、HD Audio 总线上的才算。
+pub fn is_physical_device(pnp_id: &str) -> bool {
+    let bus = pnp_id.split('\\').next().unwrap_or("").to_ascii_uppercase();
+    [
+        "PCI",
+        "USB",
+        "HDAUDIO",
+        "INTELAUDIO",
+        "ACPI",
+        "SDIO",
+        "PCMCIA",
+    ]
+    .contains(&bus.as_str())
+}
+
+/// 网卡速率(bit/s)转 Mbps;没连上时 Windows 会报一个巨大的占位数,过滤掉
+pub fn link_speed_mbps(bps: u64) -> Option<u64> {
+    (1..=1_000_000_000_000)
+        .contains(&bps)
+        .then_some(bps / 1_000_000)
+}
+
 /// 字节数转人读:按 1024 进位,如 `32 GB`、`8 GB`、`512 MB`。
 pub fn format_binary(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -521,6 +544,23 @@ mod tests {
         assert!(!is_real_gpu("Microsoft Basic Render Driver", false));
         assert!(!is_real_gpu("Some GPU", true));
         assert!(is_real_gpu("NVIDIA GeForce RTX 4060 Ti", false));
+    }
+
+    #[test]
+    fn 实体设备判断() {
+        assert!(is_physical_device(
+            r"PCI\VEN_10EC&DEV_8125&SUBSYS_88E11043&REV_0C\01000000684CE00000"
+        ));
+        assert!(is_physical_device(
+            r"USB\VID_2D99&PID_A002&MI_01\A&1E59C2F2&0&0001"
+        ));
+        assert!(is_physical_device(r"HDAUDIO\FUNC_01&VEN_10EC&DEV_1168"));
+        assert!(!is_physical_device(r"ROOT\VMS_MP\0000"));
+        assert!(!is_physical_device(r"BTH\MS_BTHPAN\A&352EEB07&0&2"));
+        assert!(!is_physical_device(r"ROOT\UNNAMED_DEVICE\0000"));
+        assert_eq!(link_speed_mbps(1_000_000_000), Some(1000));
+        assert_eq!(link_speed_mbps(9_223_372_036_854_775_807), None);
+        assert_eq!(link_speed_mbps(0), None);
     }
 
     #[test]

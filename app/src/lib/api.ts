@@ -99,18 +99,41 @@ export interface Battery {
   wear_percent: number | null;
 }
 
+/** 整机型号;组装机为 null */
+export interface Computer {
+  manufacturer: string | null;
+  model: string | null;
+}
+
+/** 物理网卡(不含虚拟网卡,不采集 MAC) */
+export interface NetAdapter {
+  name: string | null;
+  connected: boolean;
+  /** 当前连接速率 Mbps,没连上为 null */
+  speed_mbps: number | null;
+}
+
+/** 声卡(不含虚拟声卡) */
+export interface AudioDevice {
+  name: string | null;
+}
+
 export interface CollectError {
   section: string;
   message: string;
 }
 
 export interface HardwareInfo {
+  /** 品牌机、笔记本才有;组装机为 null */
+  computer: Computer | null;
   cpu: Cpu | null;
   motherboard: Motherboard | null;
   memory: Memory | null;
   gpus: Gpu[];
   disks: Disk[];
   displays: Display[];
+  network: NetAdapter[];
+  audio: AudioDevice[];
   os: Os | null;
   /** 台式机为 null */
   battery: Battery | null;

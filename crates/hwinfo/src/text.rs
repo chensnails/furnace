@@ -18,6 +18,15 @@ fn line(out: &mut String, label: &str, value: Option<String>) {
 pub fn to_text(info: &HardwareInfo) -> String {
     let mut o = String::new();
 
+    if let Some(c) = &info.computer {
+        let name = [c.manufacturer.clone(), c.model.clone()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = writeln!(o, "【整机】{name}");
+    }
+
     o.push_str("【处理器】\n");
     match &info.cpu {
         Some(c) => {
@@ -162,6 +171,28 @@ pub fn to_text(info: &HardwareInfo) -> String {
             or_unknown(d.refresh_hz.map(|r| format!("{r} Hz"))),
             or_unknown(d.diagonal_inch.map(|i| format!("{i:.1} 英寸"))),
         );
+    }
+
+    o.push_str("【网卡】\n");
+    if info.network.is_empty() {
+        line(&mut o, "型号", None);
+    }
+    for n in &info.network {
+        let state = match (n.connected, n.speed_mbps) {
+            (true, Some(s)) if s >= 1000 && s % 1000 == 0 => format!("已连接 {} Gbps", s / 1000),
+            (true, Some(s)) => format!("已连接 {s} Mbps"),
+            (true, None) => "已连接".to_string(),
+            (false, _) => "未连接".to_string(),
+        };
+        let _ = writeln!(o, "  {}:{state}", or_unknown(n.name.clone()));
+    }
+
+    o.push_str("【声卡】\n");
+    if info.audio.is_empty() {
+        line(&mut o, "型号", None);
+    }
+    for a in &info.audio {
+        let _ = writeln!(o, "  {}", or_unknown(a.name.clone()));
     }
 
     o.push_str("【系统】\n");

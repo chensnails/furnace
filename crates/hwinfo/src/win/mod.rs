@@ -2,6 +2,7 @@
 
 mod board;
 mod cpu;
+mod devices;
 mod disk;
 mod display;
 mod gpu;
@@ -34,6 +35,9 @@ pub fn collect() -> HardwareInfo {
         let displays = s.spawn(display::collect);
         let os = s.spawn(os::collect);
         let battery = s.spawn(power::collect_battery);
+        let computer = s.spawn(devices::collect_computer);
+        let network = s.spawn(devices::collect_network);
+        let audio = s.spawn(devices::collect_audio);
 
         info.cpu = take("处理器", cpu.join(), &mut errors);
         info.motherboard = take("主板", board.join(), &mut errors);
@@ -44,6 +48,10 @@ pub fn collect() -> HardwareInfo {
         info.os = take("系统", os.join(), &mut errors);
         // 电池:Ok(None) 是台式机没电池,不算错误
         info.battery = take("电池", battery.join(), &mut errors).flatten();
+        // 组装机没有整机型号,Ok(None) 不算错误
+        info.computer = take("整机", computer.join(), &mut errors).flatten();
+        info.network = take("网卡", network.join(), &mut errors).unwrap_or_default();
+        info.audio = take("声卡", audio.join(), &mut errors).unwrap_or_default();
     });
 
     info.errors = errors;
