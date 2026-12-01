@@ -205,7 +205,7 @@ export function renderShareImage(record: BenchRecord): string {
   ctx.fillText(`每项为 3 轮中位数 · 测试方法版本 ${record.bench_version}`, PAD, H - 24);
   ctx.textAlign = "right";
   ctx.font = `400 14px ${SANS}`;
-  ctx.fillText("开源 · 无广告 · 不联网", W - PAD, H - 24);
+  ctx.fillText("开源 · 无广告 · 数据自托管", W - PAD, H - 24);
   ctx.textAlign = "left";
 
   return canvas.toDataURL("image/png");

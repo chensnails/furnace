@@ -1,0 +1,438 @@
+use furnace_protocol::ClientConfig;
+use rand::RngCore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+const DEFAULT_CONFIG: &str = "furnace-server.json";
+const UPLOAD_CONFIG_FILE: &str = "furnace-upload.json";
+const DEFAULT_UPLOAD_PORT: u16 = 8787;
+const MIN_TOKEN_CHARS: usize = 16;
+const MAX_TOKEN_CHARS: usize = 256;
+const MIN_PASSWORD_CHARS: usize = 8;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Config {
+    pub bind: String,
+    pub database: String,
+    /// 客户端上传令牌，随 furnace-upload.json 分发给客户端。
+    pub token: String,
+    /// Dashboard 登录用户名。
+    #[serde(default = "default_admin_user")]
+    pub admin_user: String,
+    /// Dashboard 登录密码；留空时首次启动自动生成。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_password: Option<String>,
+}
+
+fn default_admin_user() -> String {
+    "admin".into()
+}
+
+#[derive(Default)]
+pub struct Overrides {
+    pub token: Option<String>,
+    pub admin_user: Option<String>,
+    pub admin_password: Option<String>,
+}
+
+pub struct LoadedConfig {
+    pub config: Config,
+    pub generated: bool,
+    pub token_overridden: bool,
+    pub admin_password_generated: bool,
+    /// 刚刚自动生成的上传配置：(路径, 服务器地址)
+    pub upload_config: Option<(PathBuf, String)>,
+}
+
+impl std::fmt::Debug for LoadedConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LoadedConfig")
+            .field("bind", &self.config.bind)
+            .field("database", &self.config.database)
+            .field("token", &"[redacted]")
+            .field("admin_user", &self.config.admin_user)
+            .field("admin_password", &"[redacted]")
+            .field("generated", &self.generated)
+            .field("token_overridden", &self.token_overridden)
+            .field("admin_password_generated", &self.admin_password_generated)
+            .finish()
+    }
+}
+
+impl LoadedConfig {
+    pub fn token_hash(&self) -> [u8; 32] {
+        sha256(self.config.token.as_bytes())
+    }
+
+    /// 用户名 + 密码的摘要，用于常数时间校验 Dashboard 登录。
+    pub fn admin_hash(&self) -> [u8; 32] {
+        admin_hash_for(
+            &self.config.admin_user,
+            self.config.admin_password.as_deref().unwrap_or_default(),
+        )
+    }
+}
+
+/// 与 `LoadedConfig::admin_hash` 保持一致的登录凭据摘要。
+pub fn admin_hash_for(user: &str, password: &str) -> [u8; 32] {
+    let mut input = Vec::with_capacity(user.len() + password.len() + 1);
+    input.extend_from_slice(user.as_bytes());
+    input.push(0);
+    input.extend_from_slice(password.as_bytes());
+    sha256(&input)
+}
+
+pub fn load(path: Option<&Path>, overrides: Overrides) -> Result<LoadedConfig, String> {
+    let path = path.unwrap_or_else(|| Path::new(DEFAULT_CONFIG));
+    let token_overridden = overrides.token.is_some();
+    let generated = !path.exists();
+    let mut stored = if generated {
+        let config = Config {
+            bind: "0.0.0.0:8787".into(),
+            database: "furnace-server.db".into(),
+            token: generate_secret(),
+            admin_user: default_admin_user(),
+            admin_password: None,
+        };
+        validate(&config)?;
+        config
+    } else {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("无法读取配置 {}：{error}", path.display()))?;
+        let config: Config = serde_json::from_str(&text)
+            .map_err(|error| format!("配置 {} 不是有效 JSON：{error}", path.display()))?;
+        validate(&config).map_err(|error| format!("配置 {}：{error}", path.display()))?;
+        config
+    };
+    let mut config = override_config(stored.clone(), overrides)?;
+    let admin_password_generated = if config.admin_password.is_none() {
+        let password = generate_password();
+        config.admin_password = Some(password.clone());
+        stored.admin_password = Some(password);
+        true
+    } else {
+        false
+    };
+    if generated {
+        write_new_config(path, &stored)?;
+    } else if admin_password_generated && let Err(error) = save_config(path, &stored) {
+        eprintln!("警告：无法保存自动生成的管理密码，重启后会变化：{error}");
+    }
+    let upload_config = ensure_upload_config(path, &config)?;
+    Ok(LoadedConfig {
+        config,
+        generated,
+        token_overridden,
+        admin_password_generated,
+        upload_config,
+    })
+}
+
+fn config_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn local_server_url(config: &Config) -> String {
+    let port = config
+        .bind
+        .parse::<SocketAddr>()
+        .map(|address| address.port())
+        .unwrap_or(DEFAULT_UPLOAD_PORT);
+    format!("http://127.0.0.1:{port}")
+}
+
+/// 首次启动时生成一份可直接分发的客户端上传配置。
+fn ensure_upload_config(
+    config_path: &Path,
+    config: &Config,
+) -> Result<Option<(PathBuf, String)>, String> {
+    let upload_path = config_directory(config_path).join(UPLOAD_CONFIG_FILE);
+    if upload_path.exists() {
+        return Ok(None);
+    }
+    let server_url = local_server_url(config);
+    let client = ClientConfig {
+        server_url: server_url.clone(),
+        token: config.token.clone(),
+    };
+    let text = serde_json::to_string_pretty(&client)
+        .map_err(|error| format!("无法序列化上传配置：{error}"))?;
+    match write_new_file(&upload_path, &text) {
+        Ok(()) => Ok(Some((upload_path, server_url))),
+        Err(error) => {
+            eprintln!("警告：无法自动生成客户端上传配置：{error}");
+            Ok(None)
+        }
+    }
+}
+
+fn override_config(mut config: Config, overrides: Overrides) -> Result<Config, String> {
+    if let Some(token) = overrides.token {
+        validate_token(&token)?;
+        config.token = token;
+    }
+    if let Some(user) = overrides.admin_user {
+        validate_admin_user(&user)?;
+        config.admin_user = user;
+    }
+    if let Some(password) = overrides.admin_password {
+        validate_password(&password)?;
+        config.admin_password = Some(password);
+    }
+    validate(&config)?;
+    Ok(config)
+}
+
+fn validate(config: &Config) -> Result<(), String> {
+    config
+        .bind
+        .parse::<SocketAddr>()
+        .map_err(|_| "bind 必须是 IP:端口格式，例如 0.0.0.0:8787".to_string())?;
+    if config.database.trim().is_empty() {
+        return Err("database 不能为空".into());
+    }
+    if Path::new(&config.database).is_dir() {
+        return Err("database 指向了目录".into());
+    }
+    validate_token(&config.token)?;
+    validate_admin_user(&config.admin_user)?;
+    if let Some(password) = &config.admin_password {
+        validate_password(password)?;
+    }
+    Ok(())
+}
+
+fn validate_token(token: &str) -> Result<(), String> {
+    let length = token.chars().count();
+    if !(MIN_TOKEN_CHARS..=MAX_TOKEN_CHARS).contains(&length) {
+        return Err(format!(
+            "token 长度必须为 {MIN_TOKEN_CHARS}–{MAX_TOKEN_CHARS} 个字符"
+        ));
+    }
+    if token.chars().any(char::is_whitespace) {
+        return Err("token 不能包含空白字符".into());
+    }
+    Ok(())
+}
+
+fn validate_admin_user(user: &str) -> Result<(), String> {
+    let user = user.trim();
+    if user.is_empty() || user.chars().count() > 64 {
+        return Err("admin_user 长度必须为 1–64 个字符".into());
+    }
+    if user.chars().any(|character| character.is_whitespace() || character == ':') {
+        return Err("admin_user 不能包含空白字符或冒号".into());
+    }
+    Ok(())
+}
+
+fn validate_password(password: &str) -> Result<(), String> {
+    if password.chars().count() < MIN_PASSWORD_CHARS {
+        return Err(format!("admin_password 至少需要 {MIN_PASSWORD_CHARS} 个字符"));
+    }
+    Ok(())
+}
+
+fn generate_secret() -> String {
+    let mut bytes = [0_u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn generate_password() -> String {
+    let mut bytes = [0_u8; 12];
+    rand::rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn write_new_config(path: &Path, config: &Config) -> Result<(), String> {
+    let text =
+        serde_json::to_string_pretty(config).map_err(|error| format!("无法序列化配置：{error}"))?;
+    write_file(path, &text, true)
+}
+
+/// 覆盖已有配置文件（首次启动后补写自动生成的管理密码）。
+fn save_config(path: &Path, config: &Config) -> Result<(), String> {
+    let text =
+        serde_json::to_string_pretty(config).map_err(|error| format!("无法序列化配置：{error}"))?;
+    let temporary = path.with_extension("json.tmp");
+    write_file(&temporary, &text, false)?;
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|error| format!("无法替换配置文件：{error}"))?;
+    }
+    std::fs::rename(&temporary, path).map_err(|error| format!("无法保存配置文件：{error}"))
+}
+
+fn write_new_file(path: &Path, text: &str) -> Result<(), String> {
+    write_file(path, text, true)
+}
+
+fn write_file(path: &Path, text: &str, create_new: bool) -> Result<(), String> {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    if create_new {
+        options.create_new(true);
+    } else {
+        options.create(true).truncate(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|error| format!("无法创建文件 {}：{error}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .and_then(|_| file.write_all(b"\n"))
+        .map_err(|error| format!("无法写入文件 {}：{error}", path.display()))?;
+    Ok(())
+}
+
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_config(token: &str) -> Config {
+        Config {
+            bind: "127.0.0.1:8787".into(),
+            database: "test.db".into(),
+            token: token.into(),
+            admin_user: "admin".into(),
+            admin_password: Some("password-123".into()),
+        }
+    }
+
+    #[test]
+    fn 配置缺少字段时给出错误() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.json");
+        std::fs::write(&path, r#"{"bind":"0.0.0.0:8787"}"#).unwrap();
+        let error = load(Some(&path), Overrides::default()).unwrap_err();
+        assert!(error.contains("database"), "{error}");
+    }
+
+    #[test]
+    fn 自动生成配置且环境令牌覆盖生效() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.json");
+        let loaded = load(
+            Some(&path),
+            Overrides {
+                token: Some("override-token-123456".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(loaded.generated);
+        assert!(loaded.token_overridden);
+        assert_eq!(loaded.config.token, "override-token-123456");
+        let saved: Config = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.token.len(), 64);
+        assert_ne!(saved.token, loaded.config.token);
+        assert!(saved.admin_password.is_some());
+        assert_ne!(saved.admin_password.as_deref(), Some(loaded.config.token.as_str()));
+        assert!(validate(&saved).is_ok());
+    }
+
+    #[test]
+    fn 短令牌即使被覆盖也拒绝() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.json");
+        std::fs::write(
+            &path,
+            serde_json::to_string(&valid_config("short")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            load(
+                Some(&path),
+                Overrides {
+                    token: Some("override-token-123456".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn 拒绝无效监听地址() {
+        assert!(
+            validate(&Config {
+                bind: "not-an-address".into(),
+                ..valid_config("1234567890123456")
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn 自动生成上传配置与管理密码() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.json");
+        let loaded = load(Some(&path), Overrides::default()).unwrap();
+        assert!(loaded.admin_password_generated);
+        let upload_path = directory.path().join(UPLOAD_CONFIG_FILE);
+        assert_eq!(
+            loaded
+                .upload_config
+                .as_ref()
+                .map(|(path, _)| path.as_path()),
+            Some(upload_path.as_path())
+        );
+        let client: ClientConfig =
+            serde_json::from_str(&std::fs::read_to_string(&upload_path).unwrap()).unwrap();
+        assert_eq!(client.server_url, "http://127.0.0.1:8787");
+        assert_eq!(client.token, loaded.config.token);
+
+        let reloaded = load(Some(&path), Overrides::default()).unwrap();
+        assert!(!reloaded.admin_password_generated);
+        assert!(reloaded.upload_config.is_none());
+        assert_eq!(reloaded.config.admin_password, loaded.config.admin_password);
+    }
+
+    #[test]
+    fn 已有配置缺少管理密码时自动补写() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.json");
+        let mut config = valid_config("1234567890123456");
+        config.admin_password = None;
+        std::fs::write(&path, serde_json::to_string(&config).unwrap()).unwrap();
+        let loaded = load(Some(&path), Overrides::default()).unwrap();
+        assert!(!loaded.generated);
+        assert!(loaded.admin_password_generated);
+        assert!(loaded.config.admin_password.is_some());
+        let saved: Config = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.admin_password, loaded.config.admin_password);
+        let reloaded = load(Some(&path), Overrides::default()).unwrap();
+        assert!(!reloaded.admin_password_generated);
+        assert_eq!(reloaded.config.admin_password, loaded.config.admin_password);
+    }
+
+    #[test]
+    fn 上传配置地址跟随监听端口() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.json");
+        let config = Config {
+            bind: "127.0.0.1:9000".into(),
+            ..valid_config("1234567890123456")
+        };
+        std::fs::write(&path, serde_json::to_string(&config).unwrap()).unwrap();
+        load(Some(&path), Overrides::default()).unwrap();
+        let text = std::fs::read_to_string(directory.path().join(UPLOAD_CONFIG_FILE)).unwrap();
+        let client: ClientConfig = serde_json::from_str(&text).unwrap();
+        assert_eq!(client.server_url, "http://127.0.0.1:9000");
+    }
+}

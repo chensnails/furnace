@@ -13,13 +13,19 @@ pub struct HardwareInfo {
     pub gpus: Vec<Gpu>,
     pub disks: Vec<Disk>,
     pub displays: Vec<Display>,
-    /// 物理网卡(不含虚拟网卡;不采集 MAC 地址)
+    /// 物理网卡(不含虚拟网卡)
     #[serde(default)]
     pub network: Vec<NetAdapter>,
     /// 声卡(不含虚拟声卡)
     #[serde(default)]
     pub audio: Vec<AudioDevice>,
     pub os: Option<Os>,
+    /// 已安装程序(注册表 Uninstall 项,不触发 MSI 自修复)
+    #[serde(default)]
+    pub installed_programs: Vec<InstalledProgram>,
+    /// Windows 更新补丁记录
+    #[serde(default)]
+    pub hotfixes: Vec<WindowsHotfix>,
     /// 台式机没有电池,为 `None`
     pub battery: Option<Battery>,
     /// 采集失败的项和原因
@@ -49,6 +55,25 @@ pub struct NetAdapter {
     pub connected: bool,
     /// 当前连接速率(Mbps),没连上为 None
     pub speed_mbps: Option<u64>,
+    #[serde(default)]
+    pub mac_address: Option<String>,
+    #[serde(default)]
+    pub ip_addresses: Vec<String>,
+    #[serde(default)]
+    pub wifi: Option<WifiInfo>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct WifiInfo {
+    pub ssid: Option<String>,
+    pub channel: Option<u32>,
+    /// 当前信道中心频率(MHz)
+    pub frequency_mhz: Option<u32>,
+    pub signal_percent: Option<u32>,
+    /// 接收速率(Mbps)
+    pub rx_mbps: Option<f64>,
+    /// 发送速率(Mbps)
+    pub tx_mbps: Option<f64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -165,6 +190,25 @@ pub struct Os {
     pub install_date: Option<String>,
     /// `64 位` / `ARM64` 等
     pub arch: Option<String>,
+    #[serde(default)]
+    pub hostname: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct InstalledProgram {
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub publisher: Option<String>,
+    /// `YYYY-MM-DD`
+    pub installed_on: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct WindowsHotfix {
+    pub id: Option<String>,
+    pub description: Option<String>,
+    /// `YYYY-MM-DD`
+    pub installed_on: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

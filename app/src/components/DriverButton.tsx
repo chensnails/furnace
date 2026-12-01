@@ -3,7 +3,7 @@ import { errText } from "../lib/format";
 import { IconLink } from "./Icons";
 import { useToast } from "./Toast";
 
-/** 显卡旁的小按钮:用浏览器打开厂商官网的驱动下载页(地址写死在后端,程序本身不联网) */
+/** 显卡旁的小按钮:用浏览器打开厂商官网的驱动下载页(地址写死在后端) */
 export default function DriverButton({ vendor }: { vendor: string }) {
   const toast = useToast();
   return (

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BenchOptions, BenchRecord, HardwareInfo } from "./lib/api";
+import type { BenchOptions, BenchRecord, HardwareInfo, SerialInfo, UploadStatus } from "./lib/api";
 import { api } from "./lib/api";
 import { errText } from "./lib/format";
 import { BENCH_ORDER } from "./lib/metrics";
@@ -8,6 +8,7 @@ import { ToastProvider, useToast } from "./components/Toast";
 import type { UiBenchOptions } from "./components/BenchOptionsPanel";
 import HomePage from "./pages/HomePage";
 import DetailPage from "./pages/DetailPage";
+import SerialsPage from "./pages/SerialsPage";
 import BenchPage from "./pages/BenchPage";
 import ResultPage from "./pages/ResultPage";
 import HistoryPage from "./pages/HistoryPage";
@@ -60,8 +61,13 @@ function Shell() {
 
   const [info, setInfo] = useState<HardwareInfo | null>(null);
   const [infoError, setInfoError] = useState<string | null>(null);
+  const [serials, setSerials] = useState<SerialInfo | null>(null);
+  const [serialError, setSerialError] = useState<string | null>(null);
+  const [serialsLoading, setSerialsLoading] = useState(false);
   const [history, setHistory] = useState<BenchRecord[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<UploadStatus | null>(null);
+  const autoUploaded = useRef<{ hardware: HardwareInfo; serials: SerialInfo } | null>(null);
 
   const [opts, setOpts] = useState<UiBenchOptions>({
     categories: BENCH_ORDER,
@@ -79,11 +85,43 @@ function Shell() {
 
   const loadInfo = useCallback(() => {
     setInfoError(null);
-    api
+    return api
       .getHardwareInfo()
       .then(setInfo)
-      .catch((e) => setInfoError(errText(e)));
+      .catch((e) => {
+        setInfoError(errText(e));
+        return null;
+      });
   }, []);
+
+  const loadSerials = useCallback(() => {
+    setSerialError(null);
+    setSerialsLoading(true);
+    return api
+      .getSerialInfo()
+      .then(setSerials)
+      .catch((e) => {
+        setSerialError(errText(e));
+        return null;
+      })
+      .finally(() => setSerialsLoading(false));
+  }, []);
+
+  const uploadNow = useCallback(async (hardware: HardwareInfo, serials: SerialInfo) => {
+    setUploadStatus((previous) => previous ? { ...previous, state: "uploading", message: "正在连接收集端…" } : previous);
+    try {
+      setUploadStatus(await api.uploadInventory(hardware, serials));
+    } catch (e) {
+      setUploadStatus((previous) => previous ? { ...previous, state: "error", message: errText(e) } : previous);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!info || !serials) return;
+    if (autoUploaded.current?.hardware === info && autoUploaded.current.serials === serials) return;
+    autoUploaded.current = { hardware: info, serials };
+    void uploadNow(info, serials);
+  }, [info, serials, uploadNow]);
 
   const loadHistory = useCallback(() => {
     setHistoryError(null);
@@ -94,9 +132,18 @@ function Shell() {
   }, []);
 
   useEffect(() => {
+    let alive = true;
+    api
+      .uploadStatus()
+      .then((status) => alive && setUploadStatus(status))
+      .catch(() => {});
     loadInfo();
+    loadSerials();
     loadHistory();
-  }, [loadInfo, loadHistory]);
+    return () => {
+      alive = false;
+    };
+  }, [loadInfo, loadSerials, loadHistory, uploadNow]);
 
   // 界面启动(含刷新)时问一次后端:还在跑就直接进跑分页接着收进度,锁住导航
   useEffect(() => {
@@ -139,6 +186,9 @@ function Shell() {
   function navigate(t: Tab) {
     if (locked) return;
     if (t === "history") loadHistory();
+    if (t === "about") {
+      void api.uploadStatus().then(setUploadStatus).catch(() => {});
+    }
     setPage({ name: t });
   }
 
@@ -168,9 +218,20 @@ function Shell() {
             onStart={startBench}
             onOpenResult={(record) => setPage({ name: "result", record, from: "home" })}
             onOpenDetail={() => navigate("detail")}
+            onOpenSerials={() => navigate("serials")}
+            uploadStatus={uploadStatus}
+            onUpload={() => info && serials && void uploadNow(info, serials)}
           />
         )}
         {page.name === "detail" && <DetailPage info={info} infoError={infoError} onRetryInfo={loadInfo} />}
+        {page.name === "serials" && (
+          <SerialsPage
+            info={serials}
+            error={serialError}
+            loading={serialsLoading}
+            onReload={loadSerials}
+          />
+        )}
         {page.name === "bench" && bench && (
           <BenchPage
             options={bench.options}
@@ -232,7 +293,12 @@ function Shell() {
             onGoHome={() => navigate("home")}
           />
         )}
-        {page.name === "about" && <AboutPage />}
+        {page.name === "about" && (
+          <AboutPage
+            uploadStatus={uploadStatus}
+            onUpload={() => info && serials && void uploadNow(info, serials)}
+          />
+        )}
       </main>
     </div>
   );

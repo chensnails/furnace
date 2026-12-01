@@ -5,12 +5,17 @@
 <h1 align="center">炉大师</h1>
 
 <p align="center">
-  <b>开源 · 无广告 · 不联网</b>
+  <b>开源 · 无广告 · 数据自托管 · 可选内网收集</b>
 </p>
 
 <p align="center">
   打开就能看全配置，点一下就能跑分。<br>
-  没有广告，没有捆绑，没有弹窗，不装驱动，不要管理员权限。
+  没有广告，没有捆绑，不装驱动；绿色单文件运行，关闭即停止。
+</p>
+
+<p align="center">
+  <b>二次开发版</b> · 当前仓库 <a href="https://github.com/chensnails/furnace">chensnails/furnace</a><br>
+  基于 <a href="https://github.com/eternity4719/furnace">eternity4719/furnace</a> 开发，保留 MIT 许可证
 </p>
 
 <p align="center">
@@ -18,12 +23,13 @@
   <img alt="MIT" src="https://img.shields.io/badge/license-MIT-0f0d0c?style=flat-square&labelColor=ff6a1a">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-0f0d0c?style=flat-square&labelColor=ff6a1a&logo=rust&logoColor=white">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-0f0d0c?style=flat-square&labelColor=ff6a1a&logo=tauri&logoColor=white">
-  <img alt="零联网" src="https://img.shields.io/badge/%E8%81%94%E7%BD%91%E4%BB%A3%E7%A0%81-0%20%E8%A1%8C-0f0d0c?style=flat-square&labelColor=ff6a1a">
+  <img alt="内网收集" src="https://img.shields.io/badge/%E5%86%85%E7%BD%91%E6%94%B6%E9%9B%86-%E5%8F%AF%E9%80%89-0f0d0c?style=flat-square&labelColor=ff6a1a">
 </p>
 
 <p align="center">
   <a href="#下载">下载</a> ·
   <a href="#能做什么">能做什么</a> ·
+  <a href="#收集端与历史差异">收集端</a> ·
   <a href="#为什么没有总分">为什么没有总分</a> ·
   <a href="docs/benchmarks.md">测试方法</a> ·
   <a href="#从源码构建">从源码构建</a>
@@ -36,14 +42,29 @@
 
 ---
 
+## 关于此版本
+
+本项目是 [eternity4719/furnace](https://github.com/eternity4719/furnace) 的二次开发版本，当前代码与发布地址为 [chensnails/furnace](https://github.com/chensnails/furnace)。原作由 eternity4719 创建，本仓库沿用其 MIT 许可证。
+
+在保留配置查看、硬件跑分和本地历史记录的基础上，本版本新增：
+
+- **硬件序列号**：默认开启，采集整机、主板、BIOS、硬盘、内存和显示器序列号；独立页面查看、复制和导出，不进入普通配置、跑分历史或分享图。
+- **网络信息**：网卡连接状态、速率、IP、MAC，以及当前 Wi‑Fi 的 SSID、信道、频率、信号和收发速率；禁用的实体网卡也会采集 MAC。
+- **系统清单**：主机名、已安装程序和 Windows 更新补丁记录。
+- **收集端**：可选的 Rust + SQLite 内网服务，接收客户端配置与序列号，按序列号版本化并直观呈现零部件更换。
+- **绿色即开即用**：桌面界面、托盘与上传逻辑都在同一个 `furnace-app.exe` 内，不安装 Windows 服务、不写驱动、不需要管理员权限；关闭窗口收进托盘，从托盘退出或直接结束进程即停止上传，卸载只需删除文件。
+- **配置后上传**：读取 exe 同目录 `furnace-upload.json` 中的收集端地址和上传令牌；打开程序立即上传一次，之后按固定间隔上报。未配置时不上传，也不采集 Windows 产品密钥。
+
 ## 为什么做这个
 
 想知道一台电脑是什么配置、性能怎么样，本来是几秒钟的事。常见的做法要么装一个会弹广告、会顺手装别的软件的全家桶，要么在 CPU-Z、GPU-Z、AIDA64、CrystalDiskMark 之间来回切。
 
-炉大师只做两件事，并且把它们做干净：
+炉大师只做四件事，并且把它们做干净：
 
-- **看配置**：处理器、主板、内存、显卡、硬盘、显示器、系统、电池，一屏看全，一键复制成文字发群里、发闲鱼。
+- **看配置**：处理器、主板、内存、显卡、硬盘、显示器、网络、系统、电池、已安装程序和更新补丁，一屏看全，一键复制成文字发群里、发闲鱼。
+- **序列码**：默认采集整机、主板、BIOS、硬盘、内存和显示器序列号，在独立页面查看、复制或导出 JSON。
 - **跑分**：处理器、内存、硬盘、显卡四项，三到五分钟跑完，每项给实测值。
+- **收集**：配置内网收集端后自动上报设备清单，在服务端保存历史版本并查看字段差异。
 
 **永远不做**：自动下载安装驱动、垃圾清理、系统优化、开机加速、温度监控（要装内核驱动，会被杀软报毒）。显卡驱动只帮你一键打开厂商官网的下载页，装不装、装哪个你自己定。
 
@@ -59,10 +80,13 @@
 | 显卡 | 型号、显存（按 DXGI 读，超过 4 GB 也准）、驱动版本和日期；NVIDIA / AMD / Intel 一键打开官方驱动下载页 |
 | 硬盘 | 型号、容量、SSD / HDD、接口（NVMe / SATA / USB）、健康状态、盘符 |
 | 显示器 | 型号（从 EDID 解析）、分辨率、刷新率、尺寸 |
-| 系统 | 版本、功能更新、内部版本号、安装日期 |
+| 网卡 | 连接状态、速率、IP、MAC；Wi-Fi 另显示 SSID、信道、频率、信号和收发速率 |
+| 系统 | 版本、功能更新、内部版本号、位数、主机名、安装日期 |
+| 已安装程序 | 名称、版本、厂商、安装日期 |
+| 系统更新 | 补丁编号、说明、安装日期 |
 | 电池 | 设计容量、满充容量、损耗 |
 
-读不到的显示"未知"，不瞎编。**序列号一律不采集**，分享图里也不会出现。全部采集约 0.1 秒。
+读不到的显示"未知"，不瞎编。普通配置复制和分享图不包含序列号；独立“序列码”页面默认开启采集。配置收集端后，普通配置与序列号会在启动采集完成后自动上传到指定服务器；未配置时仅在本机显示。网卡地址、程序清单和补丁记录遵循同一上传设置。各项并行采集，单项卡住最多等 2 秒。
 
 <p align="center">
   <img src="docs/screenshots/detail.png" width="80%" alt="配置详情">
@@ -98,17 +122,118 @@
 
 所以炉大师**只给实测值**，每一项都标明越高越好还是越低越好。和别的电脑比、和自己上次比，都逐项看涨了多少、跌了多少。
 
+## 收集端与历史差异
+
+收集端是可选的内网服务，客户端不会连接任何官方云服务。它负责接收设备配置，按序列号判断零部件是否更换，并在 Dashboard 中直观呈现设备清单与更换记录。
+
+### 服务端启动
+
+构建或取得 `furnace-server.exe` 后直接运行：
+
+```powershell
+.\furnace-server.exe
+```
+
+首次运行会自动生成并打印全部凭据，无需手工配置：
+
+- `furnace-server.json`：唯一配置来源（监听地址、数据库、客户端上传令牌、管理端用户名和密码）
+- `furnace-upload.json`：客户端上传配置，默认指向 `http://127.0.0.1:8787`
+- SQLite 数据库
+
+启动日志会打印客户端上传令牌、管理端用户名和密码；错过日志时可从 `furnace-server.json` 的 `token`、`admin_user`、`admin_password` 字段读取。随后在浏览器打开 `http://服务器地址:8787/`，用管理端用户名和密码登录 Dashboard。`FURNACE_SERVER_TOKEN`、`FURNACE_ADMIN_USER`、`FURNACE_ADMIN_PASSWORD` 环境变量只用于覆盖配置文件，留空即使用自动生成值。监听地址建议设为内网网卡地址，不要直接暴露到公网。
+
+Dashboard 的设备详情会把最新快照中的完整配置分区展示：系统与整机、处理器与缓存/指令集、主板与 BIOS、内存条明细、显卡、磁盘、显示器、网卡与 Wi-Fi、音频、电池、已安装程序、Windows 更新和序列号，并列出采集异常；实时遥测同时显示 CPU、内存（含可用容量）、运行时间、磁盘剩余空间与网络链路速率/累计流量。“零部件更换”面板把序列号变化整理成更换卡片：零部件类型、名称、旧序列号 → 新序列号与检测时间，一眼看出整机是否换过硬盘、内存、主板等部件；序列号分区默认折叠并带敏感数据提示，完整 JSON 仍可在版本时间线中查看。同一台机器因升级等原因出现新旧两个客户端编号时，服务端按主机名与整机厂商/型号自动合并为一条记录，版本与遥测统一挂到最早创建的编号，避免新出现的临时记录吞并既有历史。管理端界面统一了导航、卡片、表单与表格的间距和配色，突出设备总数、在线数与快照版本等关键指标；设备列表支持搜索与虚拟滚动，千台设备下也只渲染视口附近的卡片，轮询刷新不会打断浏览；实时状态增加 CPU / 内存仪表条，趋势图补充面积填充与网格线，便于快速判断设备负载。
+
+### Docker Compose 部署（推荐）
+
+服务器目录已提供多阶段 Docker 构建和 Compose 配置，数据库、配置文件与 WAL 文件会持久化到命名卷。
+
+```powershell
+docker compose -f docker/compose.yaml up -d --build
+docker compose -f docker/compose.yaml logs furnace-server
+```
+
+无需 `.env`：首次启动会在卷内自动生成客户端上传令牌和管理端账号密码，并打印到日志。查看完整配置可执行 `docker compose -f docker/compose.yaml exec furnace-server cat /data/furnace-server.json`。需要固定令牌或密码时，把 `docker\.env.example` 复制为 `.env`，按注释取消对应行并填写即可覆盖自动生成值。
+
+默认监听宿主机的 `8787` 端口，可通过 `.env` 中的 `FURNACE_PORT` 修改；只允许本机访问时把 `FURNACE_BIND` 改为 `127.0.0.1`，局域网访问时保持 `0.0.0.0` 并通过防火墙限制来源。
+
+```powershell
+docker compose -f docker/compose.yaml ps
+docker compose -f docker/compose.yaml logs -f
+docker compose -f docker/compose.yaml down
+```
+
+`down` 不会删除命名卷 `furnace-data`。需要备份时，可使用 SQLite 在线备份或停服后复制卷中的 `furnace-server.db`；不要只复制主数据库而忽略尚未合并的 `-wal` 文件。
+
+完整的分步教程见 [docs/docker-deploy.md](docs/docker-deploy.md)：环境要求、首次构建、读取凭据、客户端分发、可选环境变量、HTTPS 反向代理、备份恢复、升级与常见问题。
+
+### 客户端配置
+
+服务端首次启动时会在配置文件同目录生成 `furnace-upload.json`，默认收集端地址为 `http://127.0.0.1:8787`（端口跟随 `bind`），令牌与 `furnace-server.json` 中的上传令牌一致：
+
+```json
+{
+  "server_url": "http://192.168.1.20:8787",
+  "token": "与服务端配置相同的上传令牌"
+}
+```
+
+把该文件放到 `furnace-app.exe` 同目录即可。局域网内其他电脑使用时，把 `server_url` 中的 `127.0.0.1` 改成服务端内网地址。配置文件只在缺失时生成，之后修改上传令牌不会同步更新，需要重新分发或手动修改。程序也会在数据目录 `%LOCALAPPDATA%\FurnaceAgent` 下查找同名配置作为兜底。
+
+地址和令牌都有效时上传自动开启：打开程序会立即上传一次完整清单，之后默认每 30 秒上报一次 CPU、内存、磁盘、网络遥测，每 6 小时重新上传一次完整硬件与序列号清单（可在配置中用 `telemetry_interval_seconds` / `inventory_interval_seconds` 调整）。未配置或配置不完整时不会上传；令牌无效时上传会被服务端拒绝。客户端关于页会显示当前上传状态。
+
+上传内容覆盖全量详细配置：完整 `HardwareInfo` 与 `SerialInfo`，包括硬件、网卡 IP / MAC、Wi‑Fi、主机名、已安装程序、更新补丁和全部已采集序列号，不做字段裁剪。跑分历史、分享图和普通配置复制文本不上传。服务器使用客户端首次运行时生成的稳定编号关联设备，不依赖主机名。
+
+### 绿色运行与托盘
+
+`furnace-app.exe` 是绿色单文件程序，不安装服务、不写注册表自启动项、不请求 UAC：
+
+- 双击运行即打开界面，并在通知区域留下炉大师图标；
+- 已配置 `furnace-upload.json` 时，程序启动后立即上传一次清单，之后持续按间隔上报，直到程序退出；
+- 最小化或点关闭按钮只会把窗口收进托盘：双击托盘还原窗口，右键菜单只有“打开炉大师”和“退出”；
+- 从托盘选择“退出”会结束上传并关闭程序；任务管理器结束进程效果相同；
+- 彻底卸载 = 结束程序后删除 exe；如需清理本机数据，再删除 `%LOCALAPPDATA%\FurnaceAgent` 目录。
+
+客户端不打开、也不内嵌收集中心页面——Dashboard 属于服务端部署，请按服务端地址在浏览器中访问。命令行输出使用 UTF-8（代码页 65001）；若在 Windows PowerShell 5.1 中看到乱码，请先执行 `chcp 65001`，或改用 Windows Terminal。常用命令：
+
+```text
+furnace-app            打开界面并在托盘运行
+furnace-app --tray     只启动托盘（界面进程由托盘唤起）
+furnace-app version    查看版本
+```
+
+“删除设备”会清空该设备的快照与遥测记录；绿色客户端下次打开并上报时会重新建立记录。
+
+### 历史版本与差异
+
+- 版本由零部件序列号驱动：序列号不变时只刷新当前版本的硬件内容，不产生新版本；序列号变化才生成新版本并记录差异。
+- 自动忽略采集时间、采集耗时、采集错误和无序列号的占位项，并按稳定标识排序数组，采集顺序变化不会产生伪版本。
+- 同一台机器出现新旧两个客户端编号时自动合并：按主机名与整机厂商/型号匹配，把新编号的版本与遥测并入最早创建的编号；合并后同一序列号的重复版本会被折叠。
+- Dashboard 的“零部件更换”面板按版本展示更换卡片，直观对比旧序列号与新序列号、部件名称和检测时间。
+- Dashboard 任选两个版本进行对比，仅显示序列号相关的新增、移除和变更。
+- 可展开任意版本查看完整 JSON，包括序列号，也可一键复制。
+- 所有数据存入服务端自己的 SQLite 文件，不向第三方发送。
+
+### 安全说明
+
+系统只有两类凭据：客户端使用的上传令牌（写入 `furnace-upload.json`），以及 Dashboard 使用的管理端用户名和密码（保存在服务端配置）。登录凭据不会下发给客户端。请使用足够长的随机令牌和强密码，并限制配置文件访问权限。内网部署也应只允许可信设备访问；若必须跨不可信网络，请使用 HTTPS 反向代理，不要明文传输 HTTP。服务端当前面向单组织内网收集，不提供多租户或公网匿名访问。
+
 ## 隐私
 
-- 没有任何联网代码：没有统计、没有遥测、没有自动更新、没有广告、没有云端排行
-- 不采集序列号
-- 跑分记录只存在你自己的电脑上，在 `%APPDATA%\furnace\`；想放 U 盘随身带，在 exe 旁边建一个 `furnace-data` 文件夹，记录就改存到那里
+- 没有统计、广告或云端排行；只有配置了 `furnace-upload.json` 后才会主动连接你指定的收集端
+- 未配置收集端时，客户端只在本机展示，不做任何网络上报
+- 配置收集端后，程序打开期间按配置的间隔上报 CPU、内存、磁盘、网络等遥测，并定期上传全量详细配置和序列号；关闭程序或从托盘退出后立即停止
+- 未配置收集端时，硬件、序列号、网卡、程序和补丁数据仅在本机展示，可主动复制或导出
+- 配置收集端后，全量详细配置和序列号会自动上传到该服务器；序列号不会写入跑分历史、分享图或普通配置复制
+- 跑分记录仍只存在客户端自己的电脑上，不会上传到收集端
+- 服务端历史数据保存在你指定的 SQLite 数据库中，请按设备敏感信息做好备份和访问控制
+- 程序不安装服务、不写驱动、不请求管理员权限，安装与运行时不设置也不保存任何系统密码
 
-和网络沾边的只有几个链接：关于页的项目主页、显卡的官方驱动下载页、缺 WebView2 时的微软下载页。都是你点了才用浏览器打开，程序本身不发任何请求。代码都在这里，可以自己查。
+客户端还会在主动点击时打开项目主页、显卡官方驱动下载页或 WebView2 下载页。除此之外不会访问其他外部服务，也不会采集 Windows 产品密钥。
 
 ## 下载
 
-到 [Releases](../../releases) 下载 `furnace_x.y.z_x64.exe`，**一个文件，不用安装，双击就能用**。不想用了直接删掉。
+到 [chensnails/furnace Releases](https://github.com/chensnails/furnace/releases) 下载客户端 `furnace_x.y.z_x64.exe`；需要集中收集时再部署 `furnace-server.exe`。客户端**只有一个文件，双击就能用**：界面、托盘和上传逻辑都在其中，不安装服务、不需要管理员权限。把服务端生成的 `furnace-upload.json` 放到同目录即可自动上报。最小化或关闭窗口只会收进托盘，双击托盘图标可还原；从托盘选择“退出”即停止。彻底卸载只需删除 exe。
 
 **系统要求**：Windows 10 / 11 64 位。界面靠系统的 Microsoft Edge WebView2 运行时显示：Windows 11 自带，大多数 Windows 10 也已经随 Edge 装好了；检测不到时会弹窗提示去微软官网下载。
 
@@ -142,8 +267,19 @@ furnace-cli bench [cpu memory disk gpu]   跑分(默认全部)
 cd app
 pnpm install
 pnpm tauri dev        # 开发模式启动
-pnpm tauri build      # 出 exe:target\release\furnace.exe
+pnpm tauri build      # 出客户端:target\release\furnace-app.exe
 ```
+
+如果不用 Tauri CLI、直接 `cargo build --release -p furnace-app`，默认已启用 `custom-protocol`，会加载打包后的前端资源；需要热更新时用 `pnpm tauri dev` 或加 `--no-default-features`。直接构建前仍需先执行 `pnpm build` 生成 `app\dist`。
+
+在仓库根目录构建收集端：
+
+```powershell
+cargo build --release -p furnace-server
+# 产物：target\release\furnace-server.exe
+```
+
+`crates/agent` 作为库由 `furnace-app` 统一编译，不单独产出后台服务程序。
 
 提交前的检查（CI 也跑这几条）：
 
@@ -158,8 +294,12 @@ cd app; pnpm build
 
 | 目录 | 说明 |
 |---|---|
-| [`crates/hwinfo`](crates/hwinfo) | 读取硬件配置，纯库，不依赖界面 |
+| [`crates/hwinfo`](crates/hwinfo) | 读取硬件配置和独立序列号，纯库，不依赖界面 |
 | [`crates/bench`](crates/bench) | 跑分，纯库 |
+| [`crates/protocol`](crates/protocol) | 客户端与服务端共享的上传协议、遥测、序列号指纹与差异计算 |
+| [`crates/agent`](crates/agent) | 绿色客户端库：上传循环、配置读取、托盘（由 `furnace-app` 统一编译） |
+| [`crates/server`](crates/server) | Rust + SQLite 收集端与内网 Dashboard |
+| [`docker`](docker) | Dockerfile、Compose 配置与环境变量示例 |
 | [`crates/cli`](crates/cli) | 命令行工具 `furnace-cli` |
 | [`app/src-tauri`](app/src-tauri) | Tauri 后端，只做胶水 |
 | [`app/src`](app/src) | 界面（React + TypeScript + Tailwind） |

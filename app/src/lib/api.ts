@@ -90,6 +90,20 @@ export interface Os {
   build: string | null;
   install_date: string | null;
   arch: string | null;
+  hostname: string | null;
+}
+
+export interface InstalledProgram {
+  name: string | null;
+  version: string | null;
+  publisher: string | null;
+  installed_on: string | null;
+}
+
+export interface WindowsHotfix {
+  id: string | null;
+  description: string | null;
+  installed_on: string | null;
 }
 
 export interface Battery {
@@ -105,12 +119,25 @@ export interface Computer {
   model: string | null;
 }
 
-/** 物理网卡(不含虚拟网卡,不采集 MAC) */
+/** 物理网卡(不含虚拟网卡);配置收集端后随完整配置上传 */
 export interface NetAdapter {
   name: string | null;
   connected: boolean;
   /** 当前连接速率 Mbps,没连上为 null */
   speed_mbps: number | null;
+  mac_address: string | null;
+  ip_addresses: string[];
+  wifi: WifiInfo | null;
+}
+
+export interface WifiInfo {
+  ssid: string | null;
+  channel: number | null;
+  /** 当前信道中心频率 MHz */
+  frequency_mhz: number | null;
+  signal_percent: number | null;
+  rx_mbps: number | null;
+  tx_mbps: number | null;
 }
 
 /** 声卡(不含虚拟声卡) */
@@ -135,8 +162,29 @@ export interface HardwareInfo {
   network: NetAdapter[];
   audio: AudioDevice[];
   os: Os | null;
+  installed_programs: InstalledProgram[];
+  hotfixes: WindowsHotfix[];
   /** 台式机为 null */
   battery: Battery | null;
+  errors: CollectError[];
+  collected_at: string;
+  elapsed_ms: number;
+}
+
+// ---------------------------------------------------------------- 硬件序列号
+
+export interface DeviceSerial {
+  name: string | null;
+  serial: string | null;
+}
+
+export interface SerialInfo {
+  computer: DeviceSerial | null;
+  motherboard: DeviceSerial | null;
+  bios: DeviceSerial | null;
+  disks: DeviceSerial[];
+  memory: DeviceSerial[];
+  displays: DeviceSerial[];
   errors: CollectError[];
   collected_at: string;
   elapsed_ms: number;
@@ -236,19 +284,46 @@ export interface GpuAdapter {
   discrete: boolean;
 }
 
+export type UploadState = "disabled" | "idle" | "uploading" | "success" | "error";
+
+export interface UploadStatus {
+  configured: boolean;
+  state: UploadState;
+  message: string;
+  config_path: string | null;
+  server_url: string | null;
+  client_id: string | null;
+  last_upload_at: string | null;
+  snapshot_id: number | null;
+  change_count: number | null;
+}
+
 /** 关于页用 */
+export interface AgentStatus {
+  installed: boolean;
+  running: boolean;
+}
+
 export interface AppInfo {
   version: string;
-  /** 项目主页,如 https://github.com/eternity4719/furnace */
+  /** 当前派生版项目主页,如 https://github.com/chensnails/furnace */
   repository: string;
   /** 历史记录存放目录 */
   data_dir: string | null;
+  /** 上传配置与运行状态 */
+  agent: AgentStatus;
 }
 
 // ---------------------------------------------------------------- 命令
 
 export const api = {
   getHardwareInfo: () => invoke<HardwareInfo>("get_hardware_info"),
+  /** 默认开启的本地序列号采集,独立于普通硬件配置 */
+  getSerialInfo: () => invoke<SerialInfo>("get_serial_info"),
+  uploadStatus: () => invoke<UploadStatus>("upload_status"),
+  /** 配置了 furnace-upload.json 时,上传普通配置和序列号 */
+  uploadInventory: (info: HardwareInfo, serials: SerialInfo) =>
+    invoke<UploadStatus>("upload_inventory", { hardware: info, serials }),
   /** 一键复制用的纯文本配置单 */
   hardwareText: (info: HardwareInfo) => invoke<string>("hardware_text", { info }),
   listDisks: () => invoke<Volume[]>("list_disks_for_bench"),
@@ -261,6 +336,8 @@ export const api = {
   deleteHistory: (id: string) => invoke<void>("delete_history", { id }),
   /** 导出到"下载"文件夹,返回文件路径。直接传记录本身,没存进历史的结果也能导出 */
   exportJson: (record: BenchRecord) => invoke<string>("export_json", { record }),
+  /** 导出本地序列号到"下载"文件夹,返回文件路径 */
+  exportSerialJson: (info: SerialInfo) => invoke<string>("export_serial_json", { info }),
   /** pngBase64 可以带 "data:image/png;base64," 前缀 */
   exportPng: (id: string, pngBase64: string) => invoke<string>("export_png", { id, pngBase64 }),
   /** 在资源管理器里选中文件;只接受导出目录里、本程序导出的文件 */
@@ -269,7 +346,7 @@ export const api = {
   benchStatus: () => invoke<{ running: boolean }>("bench_status"),
   /**
    * 用浏览器打开显卡厂商的官方驱动下载页。vendor 就是 Gpu.vendor,
-   * 支持 "NVIDIA" / "AMD" / "Intel",别的厂商返回错误。地址写死在后端,程序本身不联网
+   * 支持 "NVIDIA" / "AMD" / "Intel",别的厂商返回错误。地址写死在后端,由系统浏览器打开
    */
   openDriverPage: (vendor: string) => invoke<void>("open_driver_page", { vendor }),
   appInfo: () => invoke<AppInfo>("app_info"),

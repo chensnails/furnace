@@ -98,7 +98,7 @@ export function fmtInch(v: number): string {
 /** 网卡速率:1000 Mbps 及以上换成 Gbps(2500 → 2.5 Gbps) */
 export function fmtMbps(v: number): string {
   if (bad(v)) return UNKNOWN;
-  if (v < 1000) return `${v} Mbps`;
+  if (v < 1000) return `${Number(v.toFixed(1))} Mbps`;
   return `${Number((v / 1000).toFixed(2))} Gbps`;
 }
 

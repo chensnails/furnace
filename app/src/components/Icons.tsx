@@ -237,6 +237,16 @@ export function IconDetail({ className }: P) {
   );
 }
 
+/** 导航:序列码 */
+export function IconSerial({ className }: P) {
+  return (
+    <svg {...base} className={className}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M7 8v8M10 8v8M13 8v8M16 8v5M19 8v8" />
+    </svg>
+  );
+}
+
 /** 导航:历史 */
 export function IconHistory({ className }: P) {
   return (

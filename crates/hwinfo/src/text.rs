@@ -1,6 +1,7 @@
 //! 纯文本配置单:命令行输出和界面上"一键复制全部配置"共用这一份,保证两边一致。
 
 use crate::HardwareInfo;
+use crate::WifiInfo;
 use crate::parse::{format_binary, format_decimal, format_vram};
 use std::fmt::Write;
 
@@ -187,7 +188,28 @@ pub fn to_text(info: &HardwareInfo) -> String {
             (true, None) => "已连接".to_string(),
             (false, _) => "未连接".to_string(),
         };
-        let _ = writeln!(o, "  {}:{state}", or_unknown(n.name.clone()));
+        let addresses = if n.ip_addresses.is_empty() {
+            UNKNOWN.to_string()
+        } else {
+            n.ip_addresses.join(", ")
+        };
+        let _ = writeln!(
+            o,
+            "  {}:{state} · IP {addresses} · MAC {}",
+            or_unknown(n.name.clone()),
+            or_unknown(n.mac_address.clone()),
+        );
+        if let Some(wifi) = &n.wifi {
+            let _ = writeln!(
+                o,
+                "    Wi-Fi:{} · {} · 信号 {} · 接收 {} · 发送 {}",
+                or_unknown(wifi.ssid.clone()),
+                wifi_channel_text(wifi),
+                or_unknown(wifi.signal_percent.map(|v| format!("{v}%"))),
+                or_unknown(wifi.rx_mbps.map(mbps)),
+                or_unknown(wifi.tx_mbps.map(mbps)),
+            );
+        }
     }
 
     o.push_str("【声卡】\n");
@@ -205,9 +227,39 @@ pub fn to_text(info: &HardwareInfo) -> String {
             line(&mut o, "功能更新", s.display_version.clone());
             line(&mut o, "内部版本", s.build.clone());
             line(&mut o, "位数", s.arch.clone());
+            line(&mut o, "主机名", s.hostname.clone());
             line(&mut o, "安装日期", s.install_date.clone());
         }
         None => line(&mut o, "版本", None),
+    }
+
+    o.push_str("【已安装程序】\n");
+    if info.installed_programs.is_empty() {
+        line(&mut o, "名称", None);
+    }
+    for p in &info.installed_programs {
+        let _ = writeln!(
+            o,
+            "  {}:版本 {} · 厂商 {} · 安装日期 {}",
+            or_unknown(p.name.clone()),
+            or_unknown(p.version.clone()),
+            or_unknown(p.publisher.clone()),
+            or_unknown(p.installed_on.clone()),
+        );
+    }
+
+    o.push_str("【系统更新】\n");
+    if info.hotfixes.is_empty() {
+        line(&mut o, "补丁", None);
+    }
+    for patch in &info.hotfixes {
+        let _ = writeln!(
+            o,
+            "  {}:{} · 安装日期 {}",
+            or_unknown(patch.id.clone()),
+            or_unknown(patch.description.clone()),
+            or_unknown(patch.installed_on.clone()),
+        );
     }
 
     o.push_str("【电池】\n");
@@ -235,6 +287,33 @@ pub fn to_text(info: &HardwareInfo) -> String {
     o
 }
 
+fn wifi_channel_text(wifi: &WifiInfo) -> String {
+    let mut parts = Vec::new();
+    if let Some(channel) = wifi.channel {
+        parts.push(format!("信道 {channel}"));
+    }
+    if let Some(mhz) = wifi.frequency_mhz {
+        parts.push(format!("{mhz} MHz"));
+        if let Some(band) = wifi_band(mhz) {
+            parts.push(band.into());
+        }
+    }
+    if parts.is_empty() {
+        UNKNOWN.into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+fn wifi_band(mhz: u32) -> Option<&'static str> {
+    match mhz {
+        2400..=2500 => Some("2.4 GHz"),
+        4900..=5900 => Some("5 GHz"),
+        5925..=7125 => Some("6 GHz"),
+        _ => None,
+    }
+}
+
 fn mhz(v: u32) -> String {
     format!("{:.2} GHz", v as f64 / 1000.0)
 }
@@ -244,6 +323,14 @@ fn kb(v: u32) -> String {
         format!("{} MB", v / 1024)
     } else {
         format!("{v} KB")
+    }
+}
+
+fn mbps(v: f64) -> String {
+    if v >= 1000.0 {
+        format!("{} Gbps", (v / 10.0).round() / 100.0)
+    } else {
+        format!("{} Mbps", (v * 10.0).round() / 10.0)
     }
 }
 
@@ -259,6 +346,18 @@ mod tests {
         let rest = &text[start..];
         let end = rest.find('【').or_else(|| rest.find("\n由")).unwrap();
         rest[..end].to_string()
+    }
+
+    #[test]
+    fn wifi_信道频率和频段() {
+        let wifi = WifiInfo {
+            channel: Some(149),
+            frequency_mhz: Some(5745),
+            ..Default::default()
+        };
+        assert_eq!(wifi_channel_text(&wifi), "信道 149 · 5745 MHz · 5 GHz");
+        assert_eq!(mbps(866.667), "866.7 Mbps");
+        assert_eq!(mbps(2401.2), "2.4 Gbps");
     }
 
     #[test]

@@ -1,0 +1,1479 @@
+use crate::error::ApiError;
+use chrono::{SecondsFormat, Utc};
+use furnace_protocol::{
+    Change, ChangeKind, SCHEMA_VERSION, TELEMETRY_SCHEMA_VERSION, TelemetryPayload,
+    TelemetryResponse, UploadPayload, UploadResponse, diff_serials, serials_fingerprint,
+};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+const TELEMETRY_HISTORY_LIMIT: i64 = 2000;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ClientSummary {
+    pub client_id: String,
+    pub hostname: Option<String>,
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub os_name: Option<String>,
+    pub first_seen: String,
+    pub last_seen: String,
+    pub snapshot_count: i64,
+    pub part_change_versions: i64,
+    /// 最新快照里的网卡地址，供 Dashboard 按 IP / MAC 检索
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ip_addresses: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub mac_addresses: Vec<String>,
+    pub telemetry_at: Option<String>,
+    pub cpu_percent: Option<f32>,
+    pub memory_percent: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SnapshotSummary {
+    pub id: i64,
+    pub client_id: String,
+    pub app_version: String,
+    pub uploaded_at: String,
+    pub change_count: usize,
+    pub duplicate: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClientDetails {
+    pub client: ClientSummary,
+    pub snapshots: Vec<SnapshotSummary>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SnapshotDetails {
+    pub snapshot: SnapshotSummary,
+    pub payload: UploadPayload,
+    pub changes: Vec<Change>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Comparison {
+    pub from: i64,
+    pub to: i64,
+    pub changes: Vec<Change>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StoredTelemetry {
+    pub received_at: String,
+    pub payload: TelemetryPayload,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TelemetryHistory {
+    pub latest: Option<StoredTelemetry>,
+    pub samples: Vec<StoredTelemetry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChangeRecord {
+    pub snapshot_id: i64,
+    pub uploaded_at: String,
+    pub path: String,
+    pub kind: ChangeKind,
+    pub before: Option<Value>,
+    pub after: Option<Value>,
+}
+
+struct StoredPayload {
+    summary: SnapshotSummary,
+    payload: UploadPayload,
+    changes: Vec<Change>,
+}
+
+pub fn open(path: &Path) -> Result<Connection, ApiError> {
+    let connection = Connection::open(path)?;
+    configure(&connection)?;
+    migrate(&connection)?;
+    Ok(connection)
+}
+
+fn configure(connection: &Connection) -> Result<(), ApiError> {
+    connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    connection.pragma_update(None, "journal_mode", "WAL")?;
+    connection.pragma_update(None, "foreign_keys", "ON")?;
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    Ok(())
+}
+
+fn migrate(connection: &Connection) -> Result<(), ApiError> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS clients (
+            client_id TEXT PRIMARY KEY,
+            hostname TEXT,
+            manufacturer TEXT,
+            model TEXT,
+            os_name TEXT,
+            first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL,
+            snapshot_count INTEGER NOT NULL DEFAULT 0 CHECK (snapshot_count >= 0)
+        );
+        CREATE TABLE IF NOT EXISTS snapshots (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client_id TEXT NOT NULL REFERENCES clients(client_id) ON DELETE CASCADE,
+            app_version TEXT NOT NULL,
+            schema_version INTEGER NOT NULL,
+            uploaded_at TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            payload_hash TEXT NOT NULL,
+            changes_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_clients_last_seen ON clients(last_seen DESC);
+        CREATE INDEX IF NOT EXISTS idx_snapshots_client_id ON snapshots(client_id, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_snapshots_payload_hash ON snapshots(client_id, payload_hash);
+        CREATE TABLE IF NOT EXISTS telemetry (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            client_id TEXT NOT NULL REFERENCES clients(client_id) ON DELETE CASCADE,
+            agent_version TEXT NOT NULL,
+            collected_at TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            payload_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_telemetry_client_id ON telemetry(client_id, id DESC);
+        CREATE TABLE IF NOT EXISTS telemetry_latest (
+            client_id TEXT PRIMARY KEY REFERENCES clients(client_id) ON DELETE CASCADE,
+            received_at TEXT NOT NULL,
+            payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS client_aliases (
+            alias TEXT PRIMARY KEY,
+            client_id TEXT NOT NULL REFERENCES clients(client_id) ON DELETE CASCADE
+        );
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );",
+    )?;
+    let columns = connection
+        .prepare("PRAGMA table_info(clients)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.iter().any(|column| column == "deleted_at") {
+        connection.execute_batch("ALTER TABLE clients ADD COLUMN deleted_at TEXT")?;
+    }
+    if !columns.iter().any(|column| column == "ip_addresses") {
+        connection.execute_batch(
+            "ALTER TABLE clients ADD COLUMN ip_addresses TEXT NOT NULL DEFAULT '[]';
+             ALTER TABLE clients ADD COLUMN mac_addresses TEXT NOT NULL DEFAULT '[]';",
+        )?;
+        backfill_addresses(connection)?;
+    }
+    recompute_changes(connection)?;
+    Ok(())
+}
+
+/// 旧库升级时用最新快照里的网卡地址填空，之后由遥测每 30 秒保持最新。
+fn backfill_addresses(connection: &Connection) -> Result<(), ApiError> {
+    let clients: Vec<String> = connection
+        .prepare("SELECT client_id FROM clients WHERE deleted_at IS NULL")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for client_id in clients {
+        let Some(text) = connection
+            .query_row(
+                "SELECT payload_json FROM snapshots WHERE client_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![client_id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            continue;
+        };
+        let Ok(payload) = serde_json::from_str::<UploadPayload>(&text) else {
+            continue;
+        };
+        let (ips, macs) = hardware_addresses(&payload);
+        save_addresses(connection, &client_id, &ips, &macs)?;
+    }
+    Ok(())
+}
+
+/// 版本模型改为按序列号驱动后，重算历史：同一序列号集合的相邻快照只保留最新内容，
+/// 相邻版本的差异也只记录序列号变化。
+fn recompute_changes(connection: &Connection) -> Result<(), ApiError> {
+    // serial-v2：序列号清洗掉不可见控制字符后重算指纹，旧快照不会因清洗被误判成新版本
+    const VERSION: &str = "serial-v2";
+    let current: Option<String> = connection
+        .query_row("SELECT value FROM meta WHERE key = 'changes_version'", [], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if current.as_deref() == Some(VERSION) {
+        return Ok(());
+    }
+    let clients: Vec<String> = connection
+        .prepare("SELECT DISTINCT client_id FROM snapshots")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let transaction = connection.unchecked_transaction()?;
+    for client_id in clients {
+        collapse_client_versions(&transaction, &client_id)?;
+    }
+    transaction.execute(
+        "INSERT INTO meta (key, value) VALUES ('changes_version', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![VERSION],
+    )?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// 同一序列号集合只保留最新一份快照；保留下来的相邻快照按序列号差异重新计算变更。
+fn collapse_client_versions(connection: &Connection, client_id: &str) -> Result<(), ApiError> {
+    let rows = connection
+        .prepare("SELECT id, payload_json FROM snapshots WHERE client_id = ?1 ORDER BY id ASC")?
+        .query_map(params![client_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut kept: Vec<(i64, UploadPayload, String)> = Vec::new();
+    for (id, payload_json) in &rows {
+        let Ok(payload) = serde_json::from_str::<UploadPayload>(payload_json) else {
+            continue;
+        };
+        let hash = serials_hash(&payload);
+        if let Some(last) = kept.last_mut().filter(|last| last.2 == hash) {
+            *last = (*id, payload, hash);
+            continue;
+        }
+        kept.push((*id, payload, hash));
+    }
+    let mut previous: Option<&UploadPayload> = None;
+    for (id, payload, hash) in &kept {
+        let changes = previous
+            .map(|before| diff_serials(before, payload))
+            .unwrap_or_default();
+        connection.execute(
+            "UPDATE snapshots SET changes_json = ?2, payload_hash = ?3 WHERE id = ?1",
+            params![
+                id,
+                serde_json::to_string(&changes).map_err(ApiError::internal)?,
+                hash
+            ],
+        )?;
+        previous = Some(payload);
+    }
+    let keep: BTreeSet<i64> = kept.iter().map(|(id, _, _)| *id).collect();
+    for (id, _) in &rows {
+        if !keep.contains(id) {
+            connection.execute("DELETE FROM snapshots WHERE id = ?1", params![id])?;
+        }
+    }
+    connection.execute(
+        "UPDATE clients SET snapshot_count = (SELECT COUNT(*) FROM snapshots WHERE client_id = ?1)
+         WHERE client_id = ?1",
+        params![client_id],
+    )?;
+    Ok(())
+}
+
+pub fn validate_payload(payload: &UploadPayload) -> Result<(), ApiError> {
+    if payload.schema_version != SCHEMA_VERSION {
+        return Err(ApiError::bad_request(format!(
+            "不支持的 schema_version：{}（当前支持 {}）",
+            payload.schema_version, SCHEMA_VERSION
+        )));
+    }
+    let id_length = payload.client_id.chars().count();
+    if !(1..=128).contains(&id_length) {
+        return Err(ApiError::bad_request(
+            "client_id 不能为空且长度不能超过 128 个字符",
+        ));
+    }
+    if payload
+        .client_id
+        .chars()
+        .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return Err(ApiError::bad_request("client_id 不能包含空白或控制字符"));
+    }
+    let version_length = payload.app_version.chars().count();
+    if !(1..=64).contains(&version_length) {
+        return Err(ApiError::bad_request(
+            "app_version 不能为空且长度不能超过 64 个字符",
+        ));
+    }
+    if payload
+        .app_version
+        .chars()
+        .any(|character| character.is_control())
+    {
+        return Err(ApiError::bad_request("app_version 不能包含控制字符"));
+    }
+    Ok(())
+}
+
+pub fn upload(
+    connection: &mut Connection,
+    payload: UploadPayload,
+) -> Result<UploadResponse, ApiError> {
+    validate_payload(&payload)?;
+    let mut payload = payload;
+    payload.client_id = resolve_client_id(connection, &payload.client_id)?;
+    let payload_json = serde_json::to_string(&payload).map_err(ApiError::internal)?;
+    let fingerprint = serials_hash(&payload);
+    let now = now();
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let latest = latest_hash(&transaction, &payload.client_id)?;
+
+    // 序列号没变：只刷新当前版本的硬件内容，不产生新版本。
+    if latest.as_deref() == Some(fingerprint.as_str()) {
+        let snapshot_id = latest_snapshot_id(&transaction, &payload.client_id)?;
+        let snapshot = find_summary(&transaction, snapshot_id)?
+            .ok_or_else(|| ApiError::internal("最新快照数据不一致"))?;
+        transaction.execute(
+            "UPDATE snapshots SET payload_json = ?2, app_version = ?3, schema_version = ?4
+             WHERE id = ?1",
+            params![
+                snapshot_id,
+                payload_json,
+                payload.app_version,
+                payload.schema_version
+            ],
+        )?;
+        update_client(&transaction, &payload, &now)?;
+        transaction.commit()?;
+        return Ok(UploadResponse {
+            snapshot_id,
+            uploaded_at: snapshot.uploaded_at,
+            changes: Vec::new(),
+            duplicate: true,
+        });
+    }
+
+    let changes = match latest_payload(&transaction, &payload.client_id)? {
+        Some(previous) => diff_serials(&previous, &payload),
+        None => Vec::new(),
+    };
+    let changes_json = serde_json::to_string(&changes).map_err(ApiError::internal)?;
+    upsert_client(&transaction, &payload, &now)?;
+    transaction.execute(
+        "INSERT INTO snapshots
+            (client_id, app_version, schema_version, uploaded_at, payload_json, payload_hash, changes_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            payload.client_id,
+            payload.app_version,
+            payload.schema_version,
+            now,
+            payload_json,
+            fingerprint,
+            changes_json
+        ],
+    )?;
+    let snapshot_id = transaction.last_insert_rowid();
+    transaction.execute(
+        "UPDATE clients SET snapshot_count = snapshot_count + 1 WHERE client_id = ?1",
+        params![payload.client_id],
+    )?;
+    transaction.commit()?;
+    Ok(UploadResponse {
+        snapshot_id,
+        uploaded_at: now,
+        changes,
+        duplicate: false,
+    })
+}
+
+fn upsert_client(
+    transaction: &rusqlite::Transaction<'_>,
+    payload: &UploadPayload,
+    now: &str,
+) -> Result<(), ApiError> {
+    let hostname = payload
+        .hardware
+        .os
+        .as_ref()
+        .and_then(|os| os.hostname.as_deref());
+    let manufacturer = payload
+        .hardware
+        .computer
+        .as_ref()
+        .and_then(|computer| computer.manufacturer.as_deref());
+    let model = payload
+        .hardware
+        .computer
+        .as_ref()
+        .and_then(|computer| computer.model.as_deref());
+    let os_name = payload
+        .hardware
+        .os
+        .as_ref()
+        .and_then(|os| os.name.as_deref());
+    transaction.execute(
+        "INSERT INTO clients
+            (client_id, hostname, manufacturer, model, os_name, first_seen, last_seen, snapshot_count)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0)
+         ON CONFLICT(client_id) DO UPDATE SET
+            hostname = excluded.hostname,
+            manufacturer = excluded.manufacturer,
+            model = excluded.model,
+            os_name = excluded.os_name,
+            last_seen = excluded.last_seen",
+        params![
+            payload.client_id,
+            hostname,
+            manufacturer,
+            model,
+            os_name,
+            now
+        ],
+    )?;
+    let (ips, macs) = hardware_addresses(payload);
+    save_addresses(transaction, &payload.client_id, &ips, &macs)?;
+    Ok(())
+}
+
+fn update_client(
+    transaction: &rusqlite::Transaction<'_>,
+    payload: &UploadPayload,
+    now: &str,
+) -> Result<(), ApiError> {
+    let hostname = payload
+        .hardware
+        .os
+        .as_ref()
+        .and_then(|os| os.hostname.as_deref());
+    let manufacturer = payload
+        .hardware
+        .computer
+        .as_ref()
+        .and_then(|computer| computer.manufacturer.as_deref());
+    let model = payload
+        .hardware
+        .computer
+        .as_ref()
+        .and_then(|computer| computer.model.as_deref());
+    let os_name = payload
+        .hardware
+        .os
+        .as_ref()
+        .and_then(|os| os.name.as_deref());
+    transaction.execute(
+        "UPDATE clients SET hostname = ?2, manufacturer = ?3, model = ?4, os_name = ?5,
+            last_seen = ?6 WHERE client_id = ?1",
+        params![
+            payload.client_id,
+            hostname,
+            manufacturer,
+            model,
+            os_name,
+            now
+        ],
+    )?;
+    let (ips, macs) = hardware_addresses(payload);
+    save_addresses(transaction, &payload.client_id, &ips, &macs)?;
+    Ok(())
+}
+
+/// 只更新非空列表：采集失败或旧客户端没带地址时保留上一份，避免把可用信息清空。
+fn save_addresses(
+    connection: &Connection,
+    client_id: &str,
+    ips: &[String],
+    macs: &[String],
+) -> Result<(), ApiError> {
+    if !ips.is_empty() {
+        connection.execute(
+            "UPDATE clients SET ip_addresses = ?2 WHERE client_id = ?1",
+            params![client_id, serde_json::to_string(ips).map_err(ApiError::internal)?],
+        )?;
+    }
+    if !macs.is_empty() {
+        connection.execute(
+            "UPDATE clients SET mac_addresses = ?2 WHERE client_id = ?1",
+            params![client_id, serde_json::to_string(macs).map_err(ApiError::internal)?],
+        )?;
+    }
+    Ok(())
+}
+
+fn hardware_addresses(payload: &UploadPayload) -> (Vec<String>, Vec<String>) {
+    let mut ips = Vec::new();
+    let mut macs = Vec::new();
+    for adapter in &payload.hardware.network {
+        for ip in &adapter.ip_addresses {
+            if !ip.is_empty() && !ips.contains(ip) {
+                ips.push(ip.clone());
+            }
+        }
+        if let Some(mac) = adapter.mac_address.as_deref().filter(|mac| !mac.is_empty())
+            && !macs.iter().any(|known| known == mac)
+        {
+            macs.push(mac.to_string());
+        }
+    }
+    (ips, macs)
+}
+
+pub fn clients(connection: &Connection) -> Result<Vec<ClientSummary>, ApiError> {
+    merge_duplicate_clients(connection)?;
+    let mut statement = connection.prepare(
+        "SELECT c.client_id, c.hostname, c.manufacturer, c.model, c.os_name,
+                c.first_seen, c.last_seen, c.snapshot_count,
+                (SELECT COUNT(*) FROM snapshots s
+                 WHERE s.client_id = c.client_id AND s.changes_json NOT IN ('[]', ''))
+                    AS part_change_versions,
+                t.received_at, t.payload_json,
+                c.ip_addresses, c.mac_addresses
+         FROM clients c
+         LEFT JOIN telemetry_latest t ON t.client_id = c.client_id
+         WHERE c.deleted_at IS NULL
+         ORDER BY c.last_seen DESC, c.client_id ASC",
+    )?;
+    let rows = statement.query_map([], client_from_row)?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(ApiError::from)
+}
+
+/// 统一客户端编号后，同一台机器可能先以旧编号上报、升级后换成新编号。
+/// 按主机名 + 整机厂商/型号归并这些记录，把历史版本与遥测挂到最早创建的编号上，
+/// 避免新出现的临时记录吞并既有历史。
+fn merge_duplicate_clients(connection: &Connection) -> Result<(), ApiError> {
+    let mut statement = connection.prepare(
+        "SELECT lower(trim(hostname)), lower(trim(COALESCE(manufacturer, ''))),
+                lower(trim(COALESCE(model, '')))
+         FROM clients
+         WHERE deleted_at IS NULL AND hostname IS NOT NULL AND trim(hostname) != ''
+         GROUP BY 1, 2, 3 HAVING COUNT(*) > 1",
+    )?;
+    let groups = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (hostname, manufacturer, model) in groups {
+        let mut statement = connection.prepare(
+            "SELECT client_id FROM clients
+             WHERE deleted_at IS NULL
+               AND lower(trim(hostname)) = ?1
+               AND lower(trim(COALESCE(manufacturer, ''))) = ?2
+               AND lower(trim(COALESCE(model, ''))) = ?3
+             ORDER BY (SELECT COALESCE(MIN(s.id), 9223372036854775807)
+                       FROM snapshots s WHERE s.client_id = clients.client_id) ASC,
+                      first_seen ASC, client_id ASC",
+        )?;
+        let ids = statement
+            .query_map(params![hostname, manufacturer, model], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some((keep, duplicates)) = ids.split_first() else {
+            continue;
+        };
+        let transaction = connection.unchecked_transaction()?;
+        for duplicate in duplicates {
+            merge_client(&transaction, keep, duplicate)?;
+        }
+        transaction.commit()?;
+    }
+    Ok(())
+}
+
+fn merge_client(connection: &Connection, keep: &str, duplicate: &str) -> Result<(), ApiError> {
+    let times: Option<(String, String)> = connection
+        .query_row(
+            "SELECT first_seen, last_seen FROM clients WHERE client_id = ?1",
+            params![duplicate],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((first_seen, last_seen)) = times else {
+        return Ok(());
+    };
+    connection.execute(
+        "UPDATE snapshots SET client_id = ?1 WHERE client_id = ?2",
+        params![keep, duplicate],
+    )?;
+    connection.execute(
+        "UPDATE telemetry SET client_id = ?1 WHERE client_id = ?2",
+        params![keep, duplicate],
+    )?;
+    let duplicate_latest: Option<(String, String)> = connection
+        .query_row(
+            "SELECT received_at, payload_json FROM telemetry_latest WHERE client_id = ?1",
+            params![duplicate],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((received_at, payload_json)) = duplicate_latest {
+        let keep_latest: Option<String> = connection
+            .query_row(
+                "SELECT received_at FROM telemetry_latest WHERE client_id = ?1",
+                params![keep],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if keep_latest.is_none_or(|keep_at| received_at > keep_at) {
+            connection.execute(
+                "INSERT INTO telemetry_latest (client_id, received_at, payload_json)
+                 VALUES (?1, ?2, ?3)
+                 ON CONFLICT(client_id) DO UPDATE SET
+                    received_at = excluded.received_at,
+                    payload_json = excluded.payload_json",
+                params![keep, received_at, payload_json],
+            )?;
+        }
+    }
+    // 记录旧编号到合并后编号的映射，避免客户端继续用旧编号上报时再次分裂成新设备。
+    connection.execute(
+        "INSERT INTO client_aliases (alias, client_id) VALUES (?1, ?2)
+         ON CONFLICT(alias) DO UPDATE SET client_id = excluded.client_id",
+        params![duplicate, keep],
+    )?;
+    connection.execute(
+        "UPDATE client_aliases SET client_id = ?1 WHERE client_id = ?2",
+        params![keep, duplicate],
+    )?;
+    connection.execute(
+        "DELETE FROM clients WHERE client_id = ?1",
+        params![duplicate],
+    )?;
+    collapse_client_versions(connection, keep)?;
+    connection.execute(
+        "UPDATE clients SET
+            first_seen = MIN(first_seen, ?2),
+            last_seen = MAX(last_seen, ?3),
+            snapshot_count = (SELECT COUNT(*) FROM snapshots WHERE client_id = ?1)
+         WHERE client_id = ?1",
+        params![keep, first_seen, last_seen],
+    )?;
+    Ok(())
+}
+
+/// 已合并设备的旧编号解析为当前编号，保证上传仍落在同一条记录上。
+fn resolve_client_id(connection: &Connection, client_id: &str) -> Result<String, ApiError> {
+    connection
+        .query_row(
+            "SELECT client_id FROM client_aliases WHERE alias = ?1",
+            params![client_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map(|found| found.unwrap_or_else(|| client_id.to_string()))
+        .map_err(ApiError::from)
+}
+
+fn client_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClientSummary> {
+    let (telemetry_at, cpu_percent, memory_percent) = telemetry_summary(row, 9, 10)?;
+    Ok(ClientSummary {
+        client_id: row.get(0)?,
+        hostname: row.get(1)?,
+        manufacturer: row.get(2)?,
+        model: row.get(3)?,
+        os_name: row.get(4)?,
+        first_seen: row.get(5)?,
+        last_seen: row.get(6)?,
+        snapshot_count: row.get(7)?,
+        part_change_versions: row.get(8)?,
+        ip_addresses: address_list(row, 11)?,
+        mac_addresses: address_list(row, 12)?,
+        telemetry_at,
+        cpu_percent,
+        memory_percent,
+    })
+}
+
+fn address_list(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Vec<String>> {
+    let text: String = row.get(column)?;
+    Ok(serde_json::from_str(&text).unwrap_or_default())
+}
+
+fn telemetry_summary(
+    row: &rusqlite::Row<'_>,
+    at_column: usize,
+    payload_column: usize,
+) -> rusqlite::Result<(Option<String>, Option<f32>, Option<f32>)> {
+    let at: Option<String> = row.get(at_column)?;
+    let payload: Option<String> = row.get(payload_column)?;
+    let Some((at, text)) = at.zip(payload) else {
+        return Ok((None, None, None));
+    };
+    let payload: TelemetryPayload = decode_json(&text, payload_column)?;
+    Ok((
+        Some(at),
+        Some(payload.cpu.usage_percent),
+        Some(payload.memory.usage_percent),
+    ))
+}
+
+pub fn client_details(connection: &Connection, client_id: &str) -> Result<ClientDetails, ApiError> {
+    let client = find_client(connection, client_id)?.ok_or_else(|| ApiError::not_found("设备"))?;
+    let snapshots = snapshots_for_client(connection, client_id)?;
+    Ok(ClientDetails { client, snapshots })
+}
+
+/// 汇总设备全部快照里的字段变更，供硬件配置按字段展示变更记录。
+pub fn client_changes(
+    connection: &Connection,
+    client_id: &str,
+) -> Result<Vec<ChangeRecord>, ApiError> {
+    if find_client(connection, client_id)?.is_none() {
+        return Err(ApiError::not_found("设备"));
+    }
+    let mut statement = connection.prepare(
+        "SELECT id, uploaded_at, changes_json FROM (
+            SELECT id, uploaded_at, changes_json FROM snapshots
+            WHERE client_id = ?1 ORDER BY id DESC LIMIT 200
+         ) ORDER BY id ASC",
+    )?;
+    let rows = statement.query_map(params![client_id], |row| {
+        let snapshot_id: i64 = row.get(0)?;
+        let uploaded_at: String = row.get(1)?;
+        let changes: Vec<Change> = decode_json(&row.get::<_, String>(2)?, 2)?;
+        Ok(changes
+            .into_iter()
+            .map(move |change| ChangeRecord {
+                snapshot_id,
+                uploaded_at: uploaded_at.clone(),
+                path: change.path,
+                kind: change.kind,
+                before: change.before,
+                after: change.after,
+            })
+            .collect::<Vec<_>>())
+    })?;
+    let mut records = Vec::new();
+    for row in rows {
+        records.extend(row?);
+    }
+    Ok(records)
+}
+
+pub fn snapshot_details(connection: &Connection, id: i64) -> Result<SnapshotDetails, ApiError> {
+    let stored = find_payload(connection, id)?.ok_or_else(|| ApiError::not_found("快照"))?;
+    Ok(SnapshotDetails {
+        snapshot: stored.summary,
+        payload: stored.payload,
+        changes: stored.changes,
+    })
+}
+
+pub fn compare(connection: &Connection, from: i64, to: i64) -> Result<Comparison, ApiError> {
+    if from == to {
+        return Err(ApiError::bad_request("比较的两个快照不能相同"));
+    }
+    let before = find_payload(connection, from)?.ok_or_else(|| ApiError::not_found("起始快照"))?;
+    let after = find_payload(connection, to)?.ok_or_else(|| ApiError::not_found("目标快照"))?;
+    if before.summary.client_id != after.summary.client_id {
+        return Err(ApiError::bad_request("两个快照必须属于同一设备"));
+    }
+    Ok(Comparison {
+        from,
+        to,
+        changes: diff_serials(&before.payload, &after.payload),
+    })
+}
+
+pub fn ingest_telemetry(
+    connection: &mut Connection,
+    payload: TelemetryPayload,
+) -> Result<TelemetryResponse, ApiError> {
+    validate_telemetry(&payload)?;
+    let mut payload = payload;
+    payload.client_id = resolve_client_id(connection, &payload.client_id)?;
+    let now = now();
+    let payload_json = serde_json::to_string(&payload).map_err(ApiError::internal)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    transaction.execute(
+        "INSERT INTO clients (client_id, first_seen, last_seen, snapshot_count)
+         VALUES (?1, ?2, ?2, 0)
+         ON CONFLICT(client_id) DO UPDATE SET last_seen = excluded.last_seen",
+        params![payload.client_id, now],
+    )?;
+    transaction.execute(
+        "INSERT INTO telemetry (client_id, agent_version, collected_at, received_at, payload_json)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            payload.client_id,
+            payload.agent_version,
+            payload.collected_at,
+            now,
+            payload_json
+        ],
+    )?;
+    transaction.execute(
+        "INSERT INTO telemetry_latest (client_id, received_at, payload_json)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(client_id) DO UPDATE SET
+            received_at = excluded.received_at,
+            payload_json = excluded.payload_json",
+        params![payload.client_id, now, payload_json],
+    )?;
+    // IP 会被 DHCP 回收后分给别的机器，这里只保留每台设备最新一次采样里的地址
+    save_addresses(
+        &transaction,
+        &payload.client_id,
+        &payload.ip_addresses,
+        &payload.mac_addresses,
+    )?;
+    transaction.execute(
+        "DELETE FROM telemetry WHERE client_id = ?1 AND id NOT IN (
+            SELECT id FROM telemetry WHERE client_id = ?1 ORDER BY id DESC LIMIT ?2
+         )",
+        params![payload.client_id, TELEMETRY_HISTORY_LIMIT],
+    )?;
+    transaction.commit()?;
+    Ok(TelemetryResponse {
+        accepted: true,
+        received_at: now,
+    })
+}
+
+pub fn telemetry_history(
+    connection: &Connection,
+    client_id: &str,
+    limit: i64,
+) -> Result<TelemetryHistory, ApiError> {
+    let limit = limit.clamp(1, 500);
+    let mut statement = connection.prepare(
+        "SELECT received_at, payload_json FROM telemetry
+         WHERE client_id = ?1 ORDER BY id DESC LIMIT ?2",
+    )?;
+    let rows = statement.query_map(params![client_id, limit], |row| {
+        Ok(StoredTelemetry {
+            received_at: row.get(0)?,
+            payload: decode_json(&row.get::<_, String>(1)?, 1)?,
+        })
+    })?;
+    let mut samples = rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ApiError::from)?;
+    let latest = samples.first().cloned();
+    samples.reverse();
+    Ok(TelemetryHistory { latest, samples })
+}
+
+fn validate_telemetry(payload: &TelemetryPayload) -> Result<(), ApiError> {
+    if payload.schema_version != TELEMETRY_SCHEMA_VERSION {
+        return Err(ApiError::bad_request(format!(
+            "不支持的遥测 schema_version：{}（当前支持 {}）",
+            payload.schema_version, TELEMETRY_SCHEMA_VERSION
+        )));
+    }
+    validate_client_id(&payload.client_id)?;
+    let version_length = payload.agent_version.chars().count();
+    if !(1..=64).contains(&version_length) || payload.agent_version.chars().any(char::is_control) {
+        return Err(ApiError::bad_request("agent_version 无效"));
+    }
+    let collected_at = chrono::DateTime::parse_from_rfc3339(&payload.collected_at)
+        .map_err(|_| ApiError::bad_request("collected_at 必须是 RFC 3339 时间"))?;
+    if collected_at > Utc::now() + chrono::Duration::minutes(5) {
+        return Err(ApiError::bad_request("collected_at 超出允许的未来时间"));
+    }
+    let percentages = [payload.cpu.usage_percent, payload.memory.usage_percent]
+        .into_iter()
+        .chain(payload.disks.iter().map(|disk| disk.usage_percent));
+    if percentages
+        .into_iter()
+        .any(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
+    {
+        return Err(ApiError::bad_request("使用率必须在 0–100 之间"));
+    }
+    if payload.network.len() > 256 || payload.disks.len() > 64 {
+        return Err(ApiError::bad_request("磁盘或网卡数量异常"));
+    }
+    if payload
+        .network
+        .iter()
+        .any(|network| network.name.chars().count() > 256)
+    {
+        return Err(ApiError::bad_request("网卡名称过长"));
+    }
+    Ok(())
+}
+
+fn validate_client_id(client_id: &str) -> Result<(), ApiError> {
+    let length = client_id.chars().count();
+    if !(1..=128).contains(&length) {
+        return Err(ApiError::bad_request(
+            "client_id 不能为空且长度不能超过 128 个字符",
+        ));
+    }
+    if client_id
+        .chars()
+        .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return Err(ApiError::bad_request("client_id 不能包含空白或控制字符"));
+    }
+    Ok(())
+}
+
+/// 删除设备：连同快照、遥测一起立即清除，客户端是绿色版，无需远程卸载。
+pub fn delete_client(connection: &mut Connection, client_id: &str) -> Result<(), ApiError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let removed = transaction.execute(
+        "DELETE FROM clients WHERE client_id = ?1",
+        params![client_id],
+    )?;
+    if removed == 0 {
+        return Err(ApiError::not_found("设备"));
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+fn latest_hash(
+    transaction: &rusqlite::Transaction<'_>,
+    client_id: &str,
+) -> Result<Option<String>, ApiError> {
+    transaction
+        .query_row(
+            "SELECT payload_hash FROM snapshots WHERE client_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![client_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(ApiError::from)
+}
+
+fn latest_snapshot_id(
+    transaction: &rusqlite::Transaction<'_>,
+    client_id: &str,
+) -> Result<i64, ApiError> {
+    transaction
+        .query_row(
+            "SELECT id FROM snapshots WHERE client_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![client_id],
+            |row| row.get(0),
+        )
+        .map_err(ApiError::from)
+}
+
+fn latest_payload(
+    transaction: &rusqlite::Transaction<'_>,
+    client_id: &str,
+) -> Result<Option<UploadPayload>, ApiError> {
+    let text = transaction
+        .query_row(
+            "SELECT payload_json FROM snapshots WHERE client_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![client_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    text.map(|text| serde_json::from_str(&text).map_err(ApiError::internal))
+        .transpose()
+}
+
+fn find_client(
+    connection: &Connection,
+    client_id: &str,
+) -> Result<Option<ClientSummary>, ApiError> {
+    connection
+        .query_row(
+            "SELECT c.client_id, c.hostname, c.manufacturer, c.model, c.os_name,
+                    c.first_seen, c.last_seen, c.snapshot_count,
+                    (SELECT COUNT(*) FROM snapshots s
+                     WHERE s.client_id = c.client_id AND s.changes_json NOT IN ('[]', ''))
+                        AS part_change_versions,
+                    t.received_at, t.payload_json,
+                    c.ip_addresses, c.mac_addresses
+             FROM clients c
+             LEFT JOIN telemetry_latest t ON t.client_id = c.client_id
+             WHERE c.client_id = ?1 AND c.deleted_at IS NULL",
+            params![client_id],
+            client_from_row,
+        )
+        .optional()
+        .map_err(ApiError::from)
+}
+
+fn snapshots_for_client(
+    connection: &Connection,
+    client_id: &str,
+) -> Result<Vec<SnapshotSummary>, ApiError> {
+    let mut statement = connection.prepare(
+        "SELECT id, client_id, app_version, uploaded_at, changes_json
+         FROM snapshots WHERE client_id = ?1 ORDER BY id DESC",
+    )?;
+    let rows = statement.query_map(params![client_id], |row| {
+        let changes_json: String = row.get(4)?;
+        let changes: Vec<Change> = decode_json(&changes_json, 4)?;
+        Ok(SnapshotSummary {
+            id: row.get(0)?,
+            client_id: row.get(1)?,
+            app_version: row.get(2)?,
+            uploaded_at: row.get(3)?,
+            change_count: changes.len(),
+            duplicate: false,
+        })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>().map_err(ApiError::from)
+}
+
+fn find_summary(
+    transaction: &rusqlite::Transaction<'_>,
+    id: i64,
+) -> Result<Option<SnapshotSummary>, ApiError> {
+    transaction
+        .query_row(
+            "SELECT id, client_id, app_version, uploaded_at, changes_json
+             FROM snapshots WHERE id = ?1",
+            params![id],
+            |row| {
+                let changes: Vec<Change> = decode_json(&row.get::<_, String>(4)?, 4)?;
+                Ok(SnapshotSummary {
+                    id: row.get(0)?,
+                    client_id: row.get(1)?,
+                    app_version: row.get(2)?,
+                    uploaded_at: row.get(3)?,
+                    change_count: changes.len(),
+                    duplicate: false,
+                })
+            },
+        )
+        .optional()
+        .map_err(ApiError::from)
+}
+
+fn find_payload(connection: &Connection, id: i64) -> Result<Option<StoredPayload>, ApiError> {
+    connection
+        .query_row(
+            "SELECT id, client_id, app_version, uploaded_at, payload_json, changes_json
+             FROM snapshots WHERE id = ?1",
+            params![id],
+            |row| {
+                let payload: UploadPayload = decode_json(&row.get::<_, String>(4)?, 4)?;
+                let changes: Vec<Change> = decode_json(&row.get::<_, String>(5)?, 5)?;
+                Ok(StoredPayload {
+                    summary: SnapshotSummary {
+                        id: row.get(0)?,
+                        client_id: row.get(1)?,
+                        app_version: row.get(2)?,
+                        uploaded_at: row.get(3)?,
+                        change_count: changes.len(),
+                        duplicate: false,
+                    },
+                    payload,
+                    changes,
+                })
+            },
+        )
+        .optional()
+        .map_err(ApiError::from)
+}
+
+fn decode_json<T: DeserializeOwned>(text: &str, column: usize) -> rusqlite::Result<T> {
+    serde_json::from_str(text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
+    })
+}
+
+/// 序列号指纹：只有零部件序列号变化才算新版本。
+fn serials_hash(payload: &UploadPayload) -> String {
+    let value = serials_fingerprint(payload);
+    let canonical = serde_json::to_vec(&value).expect("JSON 值必须可序列化");
+    let digest: [u8; 32] = Sha256::digest(canonical).into();
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+    use furnace_protocol::ChangeKind;
+    use hwinfo::{Computer, DeviceSerial, HardwareInfo, NetAdapter, Os, SerialInfo};
+
+    fn payload(client_id: &str, hostname: &str, serial: &str) -> UploadPayload {
+        UploadPayload {
+            schema_version: SCHEMA_VERSION,
+            client_id: client_id.into(),
+            app_version: "0.1.1".into(),
+            hardware: HardwareInfo {
+                computer: Some(Computer {
+                    manufacturer: Some("Test Manufacturer".into()),
+                    model: Some("Test Model".into()),
+                }),
+                os: Some(Os {
+                    name: Some("Windows 11 Pro".into()),
+                    hostname: Some(hostname.into()),
+                    ..Default::default()
+                }),
+                collected_at: "2026-11-30 10:00:00".into(),
+                elapsed_ms: 100,
+                ..Default::default()
+            },
+            serials: SerialInfo {
+                motherboard: Some(DeviceSerial {
+                    name: Some("Board".into()),
+                    serial: Some(serial.into()),
+                }),
+                collected_at: "2026-11-30 10:00:00".into(),
+                elapsed_ms: 50,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn test_database() -> (tempfile::TempDir, Connection) {
+        let directory = tempfile::tempdir().unwrap();
+        let connection = open(&directory.path().join("test.db")).unwrap();
+        (directory, connection)
+    }
+
+    #[test]
+    fn 首次快照建立设备且没有伪造差异() {
+        let (_directory, mut connection) = test_database();
+        let response = upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        assert!(!response.duplicate);
+        assert!(response.changes.is_empty());
+        let clients = clients(&connection).unwrap();
+        assert_eq!(clients.len(), 1);
+        assert_eq!(clients[0].client_id, "client-1");
+        assert_eq!(clients[0].hostname.as_deref(), Some("host-1"));
+        assert_eq!(clients[0].snapshot_count, 1);
+        assert_eq!(clients[0].first_seen, clients[0].last_seen);
+        let wal: String = connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(wal.to_ascii_lowercase(), "wal");
+    }
+
+    #[test]
+    fn 列表带上网卡地址供检索() {
+        let (_directory, mut connection) = test_database();
+        let mut sample = payload("client-1", "host-1", "serial-1");
+        sample.hardware.network = vec![NetAdapter {
+            mac_address: Some("AA:BB:CC:DD:EE:FF".into()),
+            ip_addresses: vec!["192.168.1.20".into(), "fe80::1".into()],
+            ..Default::default()
+        }];
+        upload(&mut connection, sample).unwrap();
+        let list = clients(&connection).unwrap();
+        assert_eq!(list[0].ip_addresses, vec!["192.168.1.20", "fe80::1"]);
+        assert_eq!(list[0].mac_addresses, vec!["AA:BB:CC:DD:EE:FF"]);
+    }
+
+    #[test]
+    fn 遥测刷新网卡地址且不产生新快照() {
+        let (_directory, mut connection) = test_database();
+        upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        let telemetry = TelemetryPayload {
+            schema_version: TELEMETRY_SCHEMA_VERSION,
+            client_id: "client-1".into(),
+            agent_version: "0.1.1".into(),
+            collected_at: chrono::Utc::now().to_rfc3339(),
+            ip_addresses: vec!["192.168.8.136".into()],
+            mac_addresses: vec!["58:47:CA:71:3A:E8".into()],
+            ..Default::default()
+        };
+        ingest_telemetry(&mut connection, telemetry).unwrap();
+        let list = clients(&connection).unwrap();
+        assert_eq!(list[0].ip_addresses, vec!["192.168.8.136"]);
+        assert_eq!(list[0].mac_addresses, vec!["58:47:CA:71:3A:E8"]);
+        assert_eq!(list[0].snapshot_count, 1);
+    }
+
+    #[test]
+    fn 重复上传不新增版本且忽略采集时间() {
+        let (_directory, mut connection) = test_database();
+        let first = upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        let mut repeated = payload("client-1", "host-1", "serial-1");
+        repeated.hardware.collected_at = "2027-01-01 00:00:00".into();
+        repeated.hardware.elapsed_ms = 999;
+        repeated.serials.collected_at = "2027-01-01 00:00:00".into();
+        repeated.serials.elapsed_ms = 999;
+        let duplicate = upload(&mut connection, repeated).unwrap();
+        assert!(duplicate.duplicate);
+        assert_eq!(duplicate.snapshot_id, first.snapshot_id);
+        assert_eq!(duplicate.uploaded_at, first.uploaded_at);
+        assert!(duplicate.changes.is_empty());
+        assert_eq!(clients(&connection).unwrap()[0].snapshot_count, 1);
+        assert_eq!(
+            client_details(&connection, "client-1")
+                .unwrap()
+                .snapshots
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn 序列号变化产生新版本并记录差异() {
+        let (_directory, mut connection) = test_database();
+        let first = upload(
+            &mut connection,
+            payload("client-1", "old-host", "old-serial"),
+        )
+        .unwrap();
+        let mut changed = payload("client-1", "new-host", "new-serial");
+        changed.app_version = "0.2.0".into();
+        let second = upload(&mut connection, changed).unwrap();
+        assert!(!second.duplicate);
+        assert_ne!(first.snapshot_id, second.snapshot_id);
+        assert_eq!(second.changes.len(), 1);
+        assert_eq!(second.changes[0].path, "serials.motherboard.serial");
+        assert_eq!(second.changes[0].kind, ChangeKind::Changed);
+        assert!(
+            second
+                .changes
+                .iter()
+                .all(|change| change.path.starts_with("serials."))
+        );
+        let details = snapshot_details(&connection, second.snapshot_id).unwrap();
+        assert_eq!(details.snapshot.change_count, 1);
+        assert_eq!(
+            details
+                .payload
+                .serials
+                .motherboard
+                .as_ref()
+                .unwrap()
+                .serial
+                .as_deref(),
+            Some("new-serial")
+        );
+        assert_eq!(clients(&connection).unwrap()[0].snapshot_count, 2);
+    }
+
+    #[test]
+    fn 硬件变化只刷新当前版本() {
+        let (_directory, mut connection) = test_database();
+        let first = upload(
+            &mut connection,
+            payload("client-1", "host-1", "serial-1"),
+        )
+        .unwrap();
+        let refreshed = upload(
+            &mut connection,
+            payload("client-1", "host-2", "serial-1"),
+        )
+        .unwrap();
+        assert!(refreshed.duplicate);
+        assert_eq!(refreshed.snapshot_id, first.snapshot_id);
+        assert_eq!(refreshed.uploaded_at, first.uploaded_at);
+        assert!(refreshed.changes.is_empty());
+        let details = snapshot_details(&connection, first.snapshot_id).unwrap();
+        assert_eq!(
+            details
+                .payload
+                .hardware
+                .os
+                .as_ref()
+                .unwrap()
+                .hostname
+                .as_deref(),
+            Some("host-2")
+        );
+        assert_eq!(clients(&connection).unwrap()[0].snapshot_count, 1);
+        assert_eq!(clients(&connection).unwrap()[0].part_change_versions, 0);
+        assert_eq!(client_details(&connection, "client-1").unwrap().snapshots.len(), 1);
+    }
+
+    #[test]
+    fn 设备查询返回详情并按版本倒序() {
+        let (_directory, mut connection) = test_database();
+        let first = upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        let second = upload(&mut connection, payload("client-1", "host-2", "serial-2")).unwrap();
+        upload(&mut connection, payload("client-2", "host-3", "serial-3")).unwrap();
+        connection.execute("UPDATE clients SET last_seen = '2099-01-01T00:00:00Z' WHERE client_id = 'client-2'", []).unwrap();
+        let list = clients(&connection).unwrap();
+        assert_eq!(list[0].client_id, "client-2");
+        let details = client_details(&connection, "client-1").unwrap();
+        assert_eq!(details.client.hostname.as_deref(), Some("host-2"));
+        assert_eq!(details.snapshots.len(), 2);
+        assert_eq!(details.snapshots[0].id, second.snapshot_id);
+        assert_eq!(details.snapshots[1].id, first.snapshot_id);
+        assert!(client_details(&connection, "missing").is_err());
+    }
+
+    #[test]
+    fn 比较同设备快照并拒绝跨设备比较() {
+        let (_directory, mut connection) = test_database();
+        let first = upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        let second = upload(&mut connection, payload("client-1", "host-2", "serial-2")).unwrap();
+        let other = upload(&mut connection, payload("client-2", "host-3", "serial-3")).unwrap();
+        let comparison = compare(&connection, first.snapshot_id, second.snapshot_id).unwrap();
+        assert_eq!(comparison.from, first.snapshot_id);
+        assert_eq!(comparison.to, second.snapshot_id);
+        assert_eq!(comparison.changes.len(), 1);
+        assert_eq!(comparison.changes[0].path, "serials.motherboard.serial");
+        let error = compare(&connection, first.snapshot_id, other.snapshot_id).unwrap_err();
+        assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        assert!(compare(&connection, first.snapshot_id, 99999).is_err());
+        assert!(compare(&connection, first.snapshot_id, first.snapshot_id).is_err());
+    }
+
+    #[test]
+    fn 拒绝无效协议版本和标识() {
+        let (_directory, mut connection) = test_database();
+        let mut invalid = payload("client-1", "host", "serial");
+        invalid.schema_version = 99;
+        assert!(upload(&mut connection, invalid).is_err());
+        let invalid = payload("", "host", "serial");
+        assert!(upload(&mut connection, invalid).is_err());
+        let mut invalid = payload("client-1", "host", "serial");
+        invalid.app_version = String::new();
+        assert!(upload(&mut connection, invalid).is_err());
+    }
+
+    #[test]
+    fn 同主机名设备自动合并快照() {
+        let (_directory, mut connection) = test_database();
+        let old = upload(
+            &mut connection,
+            payload("client-old", "same-host", "serial-1"),
+        )
+        .unwrap();
+        let new = upload(
+            &mut connection,
+            payload("client-new", "same-host", "serial-2"),
+        )
+        .unwrap();
+        let list = clients(&connection).unwrap();
+        assert_eq!(list.len(), 1);
+        let merged = &list[0];
+        assert_eq!(merged.snapshot_count, 2);
+        assert_eq!(merged.client_id, "client-old");
+        let (keep, duplicate) = ("client-old", "client-new");
+        assert!(client_details(&connection, duplicate).is_err());
+
+        let details = client_details(&connection, keep).unwrap();
+        assert_eq!(details.snapshots.len(), 2);
+        assert_eq!(details.snapshots[0].id, new.snapshot_id);
+        assert_eq!(details.snapshots[1].id, old.snapshot_id);
+    }
+
+    #[test]
+    fn 合并后相同序列号只保留一个版本() {
+        let (_directory, mut connection) = test_database();
+        upload(&mut connection, payload("client-old", "same-host", "serial-1")).unwrap();
+        upload(&mut connection, payload("client-new", "same-host", "serial-1")).unwrap();
+        let list = clients(&connection).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].client_id, "client-old");
+        assert_eq!(list[0].snapshot_count, 1);
+
+        let repeated = upload(
+            &mut connection,
+            payload("client-old", "same-host", "serial-1"),
+        )
+        .unwrap();
+        assert!(repeated.duplicate);
+        assert!(repeated.changes.is_empty());
+        let via_alias = upload(
+            &mut connection,
+            payload("client-new", "same-host", "serial-1"),
+        )
+        .unwrap();
+        assert!(via_alias.duplicate);
+        let list = clients(&connection).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].snapshot_count, 1);
+    }
+
+    #[test]
+    fn 删除设备立即清除快照与遥测() {
+        let (_directory, mut connection) = test_database();
+        upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        upload(&mut connection, payload("client-2", "host-2", "serial-2")).unwrap();
+        delete_client(&mut connection, "client-1").unwrap();
+
+        let list = clients(&connection).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].client_id, "client-2");
+        assert!(client_details(&connection, "client-1").is_err());
+        assert!(delete_client(&mut connection, "client-1").is_err());
+        let remaining: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM snapshots WHERE client_id = 'client-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
+    fn 变更历史只汇总序列号差异() {
+        let (_directory, mut connection) = test_database();
+        let first = upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        let second = upload(&mut connection, payload("client-1", "host-2", "serial-2")).unwrap();
+        assert!(first.snapshot_id < second.snapshot_id);
+        let records = client_changes(&connection, "client-1").unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].snapshot_id, second.snapshot_id);
+        assert_eq!(records[0].path, "serials.motherboard.serial");
+        assert_eq!(records[0].kind, ChangeKind::Changed);
+        assert_eq!(records[0].uploaded_at, second.uploaded_at);
+        assert_eq!(clients(&connection).unwrap()[0].part_change_versions, 1);
+        assert!(client_changes(&connection, "missing").is_err());
+    }
+
+    #[test]
+    fn 迁移折叠同序列号的旧快照() {
+        let (_directory, mut connection) = test_database();
+        upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        // 模拟旧版本留下的历史：同一序列号多次上报且硬件字段不同。
+        let mut legacy = payload("client-1", "host-2", "serial-1");
+        legacy.app_version = "0.2.0".into();
+        insert_snapshot(&connection, &legacy);
+        connection
+            .execute("DELETE FROM meta WHERE key = 'changes_version'", [])
+            .unwrap();
+
+        recompute_changes(&connection).unwrap();
+
+        let details = client_details(&connection, "client-1").unwrap();
+        assert_eq!(details.snapshots.len(), 1);
+        let stored = snapshot_details(&connection, details.snapshots[0].id).unwrap();
+        assert_eq!(
+            stored
+                .payload
+                .hardware
+                .os
+                .as_ref()
+                .unwrap()
+                .hostname
+                .as_deref(),
+            Some("host-2")
+        );
+        assert!(stored.changes.is_empty());
+    }
+
+    fn insert_snapshot(connection: &Connection, payload: &UploadPayload) {
+        connection
+            .execute(
+                "INSERT INTO snapshots
+                    (client_id, app_version, schema_version, uploaded_at, payload_json, payload_hash, changes_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 'legacy', '[]')",
+                params![
+                    payload.client_id,
+                    payload.app_version,
+                    payload.schema_version,
+                    "2026-11-30T00:00:00.000Z",
+                    serde_json::to_string(payload).unwrap()
+                ],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE clients SET snapshot_count = snapshot_count + 1 WHERE client_id = ?1",
+                params![payload.client_id],
+            )
+            .unwrap();
+    }
+}

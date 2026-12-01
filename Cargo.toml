@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/hwinfo", "crates/bench", "crates/cli", "app/src-tauri"]
+members = ["crates/hwinfo", "crates/bench", "crates/protocol", "crates/server", "crates/agent", "crates/cli", "app/src-tauri"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/eternity4719/furnace"
+repository = "https://github.com/chensnails/furnace"
 
 # 发布版尽量压体积:整体 LTO + 单编译单元 + 去符号
 [profile.release]

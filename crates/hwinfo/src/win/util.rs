@@ -1,9 +1,9 @@
 //! 注册表、宽字符、WMI 连接等公用小件。
 
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD,
-    RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_ROUTINE_FLAGS, REG_SAM_FLAGS, RRF_RT_REG_BINARY,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::HSTRING;
@@ -58,9 +58,9 @@ fn reg_raw(hkey: HKEY, subkey: &str, value: &str, flags: REG_ROUTINE_FLAGS) -> O
     Some(buf)
 }
 
-/// 读 HKLM 下的字符串值。
-pub fn reg_string(subkey: &str, value: &str) -> Option<String> {
-    let bytes = reg_raw(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_SZ)?;
+/// 读指定注册表根下的字符串值。
+pub fn reg_string_at(hkey: HKEY, subkey: &str, value: &str) -> Option<String> {
+    let bytes = reg_raw(hkey, subkey, value, RRF_RT_REG_SZ)?;
     let units: Vec<u16> = bytes
         .as_chunks::<2>()
         .0
@@ -70,15 +70,64 @@ pub fn reg_string(subkey: &str, value: &str) -> Option<String> {
     Some(wide(&units))
 }
 
+/// 读 HKLM 下的字符串值。
+pub fn reg_string(subkey: &str, value: &str) -> Option<String> {
+    reg_string_at(HKEY_LOCAL_MACHINE, subkey, value)
+}
+
+/// 读指定注册表根下的 DWORD 值。
+pub fn reg_dword_at(hkey: HKEY, subkey: &str, value: &str) -> Option<u32> {
+    let bytes = reg_raw(hkey, subkey, value, RRF_RT_REG_DWORD)?;
+    Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
+}
+
 /// 读 HKLM 下的 DWORD 值。
 pub fn reg_dword(subkey: &str, value: &str) -> Option<u32> {
-    let bytes = reg_raw(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_DWORD)?;
-    Some(u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?))
+    reg_dword_at(HKEY_LOCAL_MACHINE, subkey, value)
 }
 
 /// 读 HKLM 下的二进制值。
 pub fn reg_binary(subkey: &str, value: &str) -> Option<Vec<u8>> {
     reg_raw(HKEY_LOCAL_MACHINE, subkey, value, RRF_RT_REG_BINARY)
+}
+
+/// 枚举直接子键。`view` 用来显式选择 32 位或 64 位注册表视图。
+pub fn reg_subkeys(hkey: HKEY, subkey: &str, view: Option<REG_SAM_FLAGS>) -> Vec<String> {
+    let subkey = HSTRING::from(subkey);
+    let mut opened = HKEY::default();
+    let access = KEY_READ | view.unwrap_or(REG_SAM_FLAGS(0));
+    let status = unsafe { RegOpenKeyExW(hkey, &subkey, None, access, &mut opened) };
+    if status != ERROR_SUCCESS {
+        return Vec::new();
+    }
+
+    let mut names = Vec::new();
+    for index in 0.. {
+        let mut buf = vec![0u16; 260];
+        let mut len = buf.len() as u32;
+        let status = unsafe {
+            RegEnumKeyExW(
+                opened,
+                index,
+                Some(windows::core::PWSTR(buf.as_mut_ptr())),
+                &mut len,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        if status == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if status != ERROR_SUCCESS {
+            break;
+        }
+        buf.truncate(len as usize);
+        names.push(wide(&buf));
+    }
+    let _ = unsafe { RegCloseKey(opened) };
+    names
 }
 
 /// 当前本地时间,`YYYY-MM-DD HH:MM:SS`。

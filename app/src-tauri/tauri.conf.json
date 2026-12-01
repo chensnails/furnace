@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "炉大师",
-  "mainBinaryName": "furnace",
-  "version": "0.1.1",
+  "mainBinaryName": "furnace-app",
+  "version": "0.1.2",
   "identifier": "dev.furnace.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -35,6 +35,6 @@
     ],
     "publisher": "furnace contributors",
     "copyright": "MIT License",
-    "shortDescription": "开源、无广告、不联网的电脑配置查看与跑分工具"
+    "shortDescription": "开源、无广告、无遥测，支持可选内网收集的配置查看与跑分工具"
   }
 }

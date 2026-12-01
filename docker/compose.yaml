@@ -1,0 +1,28 @@
+name: furnace
+
+services:
+  furnace-server:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: furnace-server:local
+    container_name: furnace-server
+    restart: unless-stopped
+    ports:
+      - "${FURNACE_BIND:-0.0.0.0}:${FURNACE_PORT:-8787}:8787"
+    environment:
+      # 均可不填：首次启动会在 /data 自动生成上传令牌和管理端账号密码
+      FURNACE_SERVER_TOKEN: "${FURNACE_SERVER_TOKEN:-}"
+      FURNACE_ADMIN_USER: "${FURNACE_ADMIN_USER:-}"
+      FURNACE_ADMIN_PASSWORD: "${FURNACE_ADMIN_PASSWORD:-}"
+    volumes:
+      - furnace-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8787/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  furnace-data:

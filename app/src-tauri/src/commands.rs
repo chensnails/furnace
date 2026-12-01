@@ -3,9 +3,9 @@
 //! 除了跑分这种本来就开线程的,读写文件的命令都标 `async`:Tauri 2 里同步命令跑在主线程上,
 //! 历史记录多了会卡界面。
 
-use crate::history;
+use crate::{history, upload};
 use bench::{BenchOptions, BenchRecord, CancelToken, MachineSummary};
-use hwinfo::HardwareInfo;
+use hwinfo::{HardwareInfo, SerialInfo};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -32,14 +32,36 @@ pub enum BenchDone {
     },
 }
 
-/// 导出文件名的前缀;`reveal_path` 只认这个前缀的文件
+/// 导出文件名的前缀;`reveal_path` 只认这些前缀的文件
 const EXPORT_PREFIX: &str = "炉大师-跑分-";
+const SERIAL_EXPORT_PREFIX: &str = "炉大师-序列码-";
 
 #[tauri::command]
 pub async fn get_hardware_info() -> Result<HardwareInfo, String> {
     tauri::async_runtime::spawn_blocking(hwinfo::collect)
         .await
         .map_err(|e| format!("采集线程出错:{e}"))
+}
+
+#[tauri::command]
+pub async fn get_serial_info() -> Result<SerialInfo, String> {
+    tauri::async_runtime::spawn_blocking(hwinfo::collect_serials)
+        .await
+        .map_err(|e| format!("序列号采集线程出错:{e}"))
+}
+
+#[tauri::command]
+pub fn upload_status(app: AppHandle) -> upload::UploadStatus {
+    upload::status(&app)
+}
+
+#[tauri::command]
+pub async fn upload_inventory(
+    app: AppHandle,
+    hardware: HardwareInfo,
+    serials: SerialInfo,
+) -> upload::UploadStatus {
+    upload::upload(app, hardware, serials).await
 }
 
 /// 一键复制用的纯文本配置单(和命令行输出同一份代码)
@@ -272,6 +294,19 @@ pub fn export_json(app: AppHandle, record: BenchRecord) -> Result<String, String
     Ok(path.to_string_lossy().into_owned())
 }
 
+#[tauri::command(async)]
+pub fn export_serial_json(app: AppHandle, info: SerialInfo) -> Result<String, String> {
+    let time = if info.collected_at.is_empty() {
+        hwinfo::now_text()
+    } else {
+        info.collected_at.clone()
+    };
+    let path = export_dir(&app)?.join(format!("{SERIAL_EXPORT_PREFIX}{}.json", safe_id(&time)));
+    let json = serde_json::to_vec_pretty(&info).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| format!("写文件失败:{e}"))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 /// 把界面画好的分享图(base64,可带 data URL 前缀)写到"下载"文件夹,返回文件路径
 #[tauri::command(async)]
 pub fn export_png(app: AppHandle, id: String, png_base64: String) -> Result<String, String> {
@@ -287,6 +322,13 @@ pub fn export_png(app: AppHandle, id: String, png_base64: String) -> Result<Stri
     Ok(path.to_string_lossy().into_owned())
 }
 
+/// 客户端上传状态
+#[derive(Serialize)]
+pub struct AgentStatus {
+    pub installed: bool,
+    pub running: bool,
+}
+
 /// 关于页的版本和项目地址
 #[derive(Serialize)]
 pub struct AppInfo {
@@ -294,6 +336,7 @@ pub struct AppInfo {
     pub repository: String,
     /// 历史记录存放目录
     pub data_dir: Option<String>,
+    pub agent: AgentStatus,
 }
 
 #[tauri::command(async)]
@@ -302,10 +345,18 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         repository: env!("CARGO_PKG_REPOSITORY").into(),
         data_dir: history::dir_path(&app).map(|p| p.to_string_lossy().into_owned()),
+        agent: agent_status(),
     }
 }
 
-/// 用系统默认方式打开一个后端写死的地址或目录
+fn agent_status() -> AgentStatus {
+    AgentStatus {
+        installed: false,
+        running: furnace_agent::config::load_settings().is_ok(),
+    }
+}
+
+/// 用系统默认方式打开后端写死的地址或目录
 fn open_with_explorer(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
     std::process::Command::new("explorer")
         .arg(target)
@@ -314,8 +365,7 @@ fn open_with_explorer(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
-/// 用浏览器打开项目主页。只开这一个固定地址,前端传不了别的网址进来;
-/// 程序自己不发任何网络请求。
+/// 用浏览器打开项目主页。只开这一个固定地址,前端传不了别的网址进来。
 #[tauri::command]
 pub fn open_repository() -> Result<(), String> {
     open_with_explorer(env!("CARGO_PKG_REPOSITORY"))
@@ -363,7 +413,7 @@ fn is_exported_file(file: &Path, export_dir: &Path) -> bool {
         && file
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with(EXPORT_PREFIX))
+            .is_some_and(|n| n.starts_with(EXPORT_PREFIX) || n.starts_with(SERIAL_EXPORT_PREFIX))
 }
 
 #[cfg(windows)]
@@ -457,9 +507,17 @@ mod tests {
             dir
         ));
         assert!(!is_exported_file(&dir.join("别的.png"), dir));
+        assert!(is_exported_file(
+            &dir.join("炉大师-序列码-20261130-114730.json"),
+            dir
+        ));
         assert!(!is_exported_file(
             Path::new(r"C:\Windows\炉大师-跑分-x.png"),
             dir
+        ));
+        assert!(!is_exported_file(
+            &dir.join("炉大师-序列码-x.json"),
+            Path::new(r"C:\Other")
         ));
     }
 }

@@ -1,0 +1,714 @@
+use crate::config::{admin_hash_for, sha256};
+use crate::db::{self, ClientDetails, Comparison, SnapshotDetails, TelemetryHistory};
+use crate::error::{ApiError, error_body};
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Router, extract::rejection::BytesRejection};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use furnace_protocol::{TelemetryPayload, TelemetryResponse, UploadPayload, UploadResponse};
+use rusqlite::Connection;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+pub const MAX_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub database: Arc<Mutex<Connection>>,
+    token_hash: [u8; 32],
+    admin_hash: [u8; 32],
+}
+
+impl AppState {
+    pub fn new(connection: Connection, token_hash: [u8; 32], admin_hash: [u8; 32]) -> Self {
+        Self {
+            database: Arc::new(Mutex::new(connection)),
+            token_hash,
+            admin_hash,
+        }
+    }
+
+    async fn with_database<T>(
+        &self,
+        operation: impl FnOnce(&mut Connection) -> Result<T, ApiError> + Send + 'static,
+    ) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+    {
+        let database = Arc::clone(&self.database);
+        tokio::task::spawn_blocking(move || {
+            let mut connection = database
+                .lock()
+                .map_err(|_| ApiError::internal("数据库锁已失效"))?;
+            operation(&mut connection)
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("数据库任务失败：{error}")))?
+    }
+}
+
+#[derive(Deserialize)]
+struct CompareQuery {
+    from: i64,
+    to: i64,
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery {
+    limit: Option<i64>,
+}
+struct JsonPath<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for JsonPath<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Path::<T>::from_request_parts(parts, state)
+            .await
+            .map(|Path(value)| Self(value))
+            .map_err(|_| ApiError::bad_request("路径参数无效"))
+    }
+}
+
+struct JsonQuery<T>(pub T);
+
+impl<T, S> FromRequestParts<S> for JsonQuery<T>
+where
+    T: DeserializeOwned + Send,
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|Query(value)| Self(value))
+            .map_err(|_| ApiError::bad_request("查询参数无效"))
+    }
+}
+
+struct UploadJson(UploadPayload);
+
+impl<S> FromRequest<S> for UploadJson
+where
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let content_type = request
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if !content_type
+            .split(';')
+            .next()
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"))
+        {
+            return Err(ApiError::new(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "请求 Content-Type 必须为 application/json",
+            ));
+        }
+        let bytes =
+            Bytes::from_request(request, state)
+                .await
+                .map_err(|rejection: BytesRejection| {
+                    let status = rejection.status();
+                    let message = if status == StatusCode::PAYLOAD_TOO_LARGE {
+                        "上传请求体不能超过 8 MiB"
+                    } else {
+                        "无法读取上传请求体"
+                    };
+                    ApiError::new(status, message)
+                })?;
+        let payload = serde_json::from_slice(&bytes)
+            .map_err(|error| ApiError::bad_request(format!("上传 JSON 无效：{error}")))?;
+        Ok(Self(payload))
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let protected = Router::new()
+        .route("/upload", post(upload))
+        .route("/clients", get(clients))
+        .route("/clients/{id}", get(client))
+        .route("/clients/{id}/telemetry", get(telemetry_history))
+        .route("/clients/{id}/changes", get(client_changes))
+        .route("/snapshots/{id}", get(snapshot))
+        .route("/compare", get(compare))
+        .route("/telemetry", post(ingest_telemetry))
+        .fallback(not_found)
+        .method_not_allowed_fallback(not_found)
+        .route_layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
+        .route_layer(middleware::from_fn_with_state(state.clone(), authenticate));
+
+    let admin = Router::new()
+        .route("/clients/{id}", delete(admin_delete_client))
+        .fallback(not_found)
+        .method_not_allowed_fallback(not_found)
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            authenticate_admin,
+        ));
+
+    Router::new()
+        .route("/api/health", get(health))
+        .nest("/api", protected)
+        .nest("/api/admin", admin)
+        .route("/", get(index))
+        .route("/styles.css", get(styles))
+        .route("/app.js", get(script))
+        .fallback(not_found)
+        .method_not_allowed_fallback(not_found)
+        .with_state(state)
+}
+
+async fn authenticate(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let authorized = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .is_some_and(|(scheme, credential)| {
+            (scheme.eq_ignore_ascii_case("Bearer")
+                && constant_time_hash(credential, &state.token_hash))
+                || (scheme.eq_ignore_ascii_case("Basic")
+                    && constant_time(&admin_credential_hash(credential), &state.admin_hash))
+        });
+    if authorized {
+        next.run(request).await
+    } else {
+        let mut response = ApiError::unauthorized().into_response();
+        response.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            axum::http::HeaderValue::from_static("Bearer"),
+        );
+        response
+    }
+}
+
+async fn authenticate_admin(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let authorized = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Basic"))
+        .is_some_and(|(_, credential)| {
+            constant_time(&admin_credential_hash(credential), &state.admin_hash)
+        });
+    if authorized {
+        next.run(request).await
+    } else {
+        ApiError::new(StatusCode::UNAUTHORIZED, "用户名或密码错误").into_response()
+    }
+}
+
+/// 解码 `Basic base64(user:password)` 并计算与配置一致的凭据摘要。
+fn admin_credential_hash(credential: &str) -> [u8; 32] {
+    let decoded = STANDARD.decode(credential.trim()).ok();
+    let text = decoded.and_then(|raw| String::from_utf8(raw).ok());
+    match text.as_deref().and_then(|value| value.split_once(':')) {
+        Some((user, password)) => admin_hash_for(user, password),
+        None => [0_u8; 32],
+    }
+}
+
+fn constant_time(actual: &[u8; 32], expected: &[u8; 32]) -> bool {
+    actual
+        .iter()
+        .zip(expected)
+        .fold(0_u8, |difference, (left, right)| difference | (left ^ right))
+        == 0
+}
+
+fn constant_time_hash(token: &str, expected: &[u8; 32]) -> bool {
+    let actual = sha256(token.as_bytes());
+    actual
+        .iter()
+        .zip(expected)
+        .fold(0_u8, |difference, (left, right)| {
+            difference | (left ^ right)
+        })
+        == 0
+}
+
+async fn upload(
+    State(state): State<AppState>,
+    UploadJson(payload): UploadJson,
+) -> Result<Json<UploadResponse>, ApiError> {
+    let result = state
+        .with_database(move |connection| db::upload(connection, payload))
+        .await?;
+    Ok(Json(result))
+}
+
+async fn clients(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let clients = state
+        .with_database(|connection| db::clients(connection))
+        .await?;
+    Ok(Json(json!({ "clients": clients })))
+}
+
+async fn client(
+    State(state): State<AppState>,
+    JsonPath(id): JsonPath<String>,
+) -> Result<Json<ClientDetails>, ApiError> {
+    let details = state
+        .with_database(move |connection| db::client_details(connection, &id))
+        .await?;
+    Ok(Json(details))
+}
+
+async fn snapshot(
+    State(state): State<AppState>,
+    JsonPath(id): JsonPath<i64>,
+) -> Result<Json<SnapshotDetails>, ApiError> {
+    let details = state
+        .with_database(move |connection| db::snapshot_details(connection, id))
+        .await?;
+    Ok(Json(details))
+}
+
+async fn compare(
+    State(state): State<AppState>,
+    JsonQuery(query): JsonQuery<CompareQuery>,
+) -> Result<Json<Comparison>, ApiError> {
+    let comparison = state
+        .with_database(move |connection| db::compare(connection, query.from, query.to))
+        .await?;
+    Ok(Json(comparison))
+}
+
+async fn ingest_telemetry(
+    State(state): State<AppState>,
+    Json(payload): Json<TelemetryPayload>,
+) -> Result<Json<TelemetryResponse>, ApiError> {
+    let response = state
+        .with_database(move |connection| db::ingest_telemetry(connection, payload))
+        .await?;
+    Ok(Json(response))
+}
+
+async fn telemetry_history(
+    State(state): State<AppState>,
+    JsonPath(id): JsonPath<String>,
+    JsonQuery(query): JsonQuery<HistoryQuery>,
+) -> Result<Json<TelemetryHistory>, ApiError> {
+    let history = state
+        .with_database(move |connection| {
+            db::telemetry_history(connection, &id, query.limit.unwrap_or(120))
+        })
+        .await?;
+    Ok(Json(history))
+}
+
+async fn client_changes(
+    State(state): State<AppState>,
+    JsonPath(id): JsonPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    let changes = state
+        .with_database(move |connection| db::client_changes(connection, &id))
+        .await?;
+    Ok(Json(json!({ "changes": changes })))
+}
+
+async fn admin_delete_client(
+    State(state): State<AppState>,
+    JsonPath(id): JsonPath<String>,
+) -> Result<Json<Value>, ApiError> {
+    state
+        .with_database(move |connection| db::delete_client(connection, &id))
+        .await?;
+    Ok(Json(json!({ "deleted": true })))
+}
+
+async fn health() -> Json<Value> {
+    Json(json!({ "ok": true, "service": "furnace-server" }))
+}
+
+async fn index() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; \
+                 img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::REFERRER_POLICY, "no-referrer"),
+        ],
+        include_str!("../static/index.html"),
+    )
+}
+
+async fn styles() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        include_str!("../static/styles.css"),
+    )
+}
+
+async fn script() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        include_str!("../static/app.js"),
+    )
+}
+
+async fn not_found() -> (StatusCode, Json<Value>) {
+    (StatusCode::NOT_FOUND, error_body("接口或页面不存在"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+    use furnace_protocol::{
+        CpuTelemetry, DiskTelemetry, MemoryTelemetry, SCHEMA_VERSION, TELEMETRY_SCHEMA_VERSION,
+        TelemetryPayload,
+    };
+    use hwinfo::{HardwareInfo, Os, SerialInfo};
+    use tower::ServiceExt;
+
+    const TOKEN: &str = "test-token-1234567890";
+    const ADMIN_USER: &str = "admin";
+    const ADMIN_PASSWORD: &str = "password-123";
+
+    fn telemetry(client_id: &str) -> TelemetryPayload {
+        TelemetryPayload {
+            schema_version: TELEMETRY_SCHEMA_VERSION,
+            client_id: client_id.into(),
+            agent_version: "0.1.1".into(),
+            collected_at: chrono::Utc::now().to_rfc3339(),
+            uptime_seconds: 3600,
+            cpu: CpuTelemetry {
+                usage_percent: 12.5,
+                logical_cores: 16,
+            },
+            memory: MemoryTelemetry {
+                total_bytes: 32 * 1024 * 1024 * 1024,
+                used_bytes: 8 * 1024 * 1024 * 1024,
+                available_bytes: 24 * 1024 * 1024 * 1024,
+                usage_percent: 25.0,
+            },
+            disks: vec![DiskTelemetry {
+                mount: "C:\\".into(),
+                total_bytes: 100,
+                free_bytes: 40,
+                usage_percent: 60.0,
+            }],
+            network: Vec::new(),
+            ip_addresses: vec!["192.168.1.10".into()],
+            mac_addresses: vec!["AA:BB:CC:DD:EE:FF".into()],
+        }
+    }
+
+    fn payload(client_id: &str) -> UploadPayload {
+        UploadPayload {
+            schema_version: SCHEMA_VERSION,
+            client_id: client_id.into(),
+            app_version: "0.1.1".into(),
+            hardware: HardwareInfo {
+                os: Some(Os {
+                    hostname: Some(format!("host-{client_id}")),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            serials: SerialInfo::default(),
+        }
+    }
+
+    fn test_app() -> (Router, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let connection = crate::db::open(&directory.path().join("test.db")).unwrap();
+        (
+            router(AppState::new(
+                connection,
+                sha256(TOKEN.as_bytes()),
+                admin_hash_for(ADMIN_USER, ADMIN_PASSWORD),
+            )),
+            directory,
+        )
+    }
+
+    fn authorized(path: &str) -> axum::http::Request<Body> {
+        axum::http::Request::builder()
+            .uri(path)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    fn admin_header() -> String {
+        format!(
+            "Basic {}",
+            STANDARD.encode(format!("{ADMIN_USER}:{ADMIN_PASSWORD}"))
+        )
+    }
+
+    async fn upload_client(app: &Router, client_id: &str) -> UploadResponse {
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/upload")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&payload(client_id)).unwrap(),
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn 健康检查公开且数据接口要求令牌() {
+        let (app, _directory) = test_app();
+        let health = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(health.status(), StatusCode::OK);
+        let denied = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/api/clients")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        let body = to_bytes(denied.into_body(), usize::MAX).await.unwrap();
+        let error: Value = serde_json::from_slice(&body).unwrap();
+        assert!(error["error"].is_string());
+    }
+
+    #[tokio::test]
+    async fn 上传查询和快照接口返回统一结构() {
+        let (app, _directory) = test_app();
+        let upload = upload_client(&app, "client-1").await;
+        let response = app
+            .clone()
+            .oneshot(authorized("/api/clients"))
+            .await
+            .unwrap();
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["clients"][0]["client_id"], "client-1");
+        let response = app
+            .clone()
+            .oneshot(authorized(&format!(
+                "/api/snapshots/{}",
+                upload.snapshot_id
+            )))
+            .await
+            .unwrap();
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["payload"]["client_id"], "client-1");
+        assert!(data["changes"].is_array());
+    }
+
+    #[tokio::test]
+    async fn 错误请求和未知路由均为_json_错误() {
+        let (app, _directory) = test_app();
+        for (path, expected) in [
+            ("/api/compare", StatusCode::BAD_REQUEST),
+            ("/api/missing", StatusCode::NOT_FOUND),
+            ("/api/snapshots/nope", StatusCode::BAD_REQUEST),
+            (
+                "/api/agent/commands?client_id=client-1",
+                StatusCode::NOT_FOUND,
+            ),
+        ] {
+            let response = app.clone().oneshot(authorized(path)).await.unwrap();
+            assert_eq!(response.status(), expected, "{path}");
+            assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+            let data: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                    .unwrap();
+            assert!(data["error"].is_string());
+        }
+    }
+
+    #[tokio::test]
+    async fn 超过八_mib_的上传返回_413_json() {
+        let (app, _directory) = test_app();
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/upload")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(vec![b' '; MAX_UPLOAD_BYTES + 1]))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["error"], "上传请求体不能超过 8 MiB");
+    }
+
+    #[tokio::test]
+    async fn 遥测写入后出现在设备列表与历史中() {
+        let (app, _directory) = test_app();
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/telemetry")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::to_vec(&telemetry("client-1")).unwrap(),
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let response = app
+            .clone()
+            .oneshot(authorized("/api/clients"))
+            .await
+            .unwrap();
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["clients"][0]["client_id"], "client-1");
+        assert_eq!(data["clients"][0]["cpu_percent"], 12.5);
+        let response = app
+            .oneshot(authorized("/api/clients/client-1/telemetry?limit=10"))
+            .await
+            .unwrap();
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["samples"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn 拒绝异常遥测数值() {
+        let (app, _directory) = test_app();
+        let mut payload = telemetry("client-1");
+        payload.cpu.usage_percent = 150.0;
+        let request = axum::http::Request::builder()
+            .method("POST")
+            .uri("/api/telemetry")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn 删除设备需要正确的用户名密码() {
+        let (app, _directory) = test_app();
+        upload_client(&app, "client-1").await;
+
+        let missing = axum::http::Request::builder()
+            .method("DELETE")
+            .uri("/api/admin/clients/client-1")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(missing).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let legacy = axum::http::Request::builder()
+            .method("DELETE")
+            .uri("/api/admin/clients/client-1")
+            .header("x-furnace-admin", format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(legacy).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let wrong = axum::http::Request::builder()
+            .method("DELETE")
+            .uri("/api/admin/clients/client-1")
+            .header(
+                header::AUTHORIZATION,
+                format!("Basic {}", STANDARD.encode("admin:wrong-password")),
+            )
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(wrong).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let request = axum::http::Request::builder()
+            .method("DELETE")
+            .uri("/api/admin/clients/client-1")
+            .header(header::AUTHORIZATION, admin_header())
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["deleted"], true);
+
+        let response = app
+            .clone()
+            .oneshot(authorized("/api/clients"))
+            .await
+            .unwrap();
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert!(data["clients"].as_array().unwrap().is_empty());
+        let response = app.oneshot(authorized("/api/clients/client-1")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+}

@@ -1,18 +1,25 @@
 import { useEffect, useState } from "react";
-import type { AppInfo } from "../lib/api";
+import type { AppInfo, UploadStatus } from "../lib/api";
 import { api } from "../lib/api";
 import { errText } from "../lib/format";
 import { FlameMark, IconCheck, IconFolder, IconLink } from "../components/Icons";
+import UploadStatusCard from "../components/UploadStatusCard";
 import { useToast } from "../components/Toast";
 
 const PRINCIPLES: [string, string][] = [
-  ["不联网", "没有统计、遥测、自动更新、广告"],
-  ["不装驱动", "不往系统里安装任何驱动"],
-  ["不要管理员权限", "普通用户权限就能运行"],
-  ["不采集序列号", "硬盘、主板、内存等序列号一律不读"],
+  ["本机优先", "不连接官方云服务；数据只发往你配置的收集端"],
+  ["绿色即用", "单文件运行，不安装服务、不写驱动、不需要管理员权限"],
+  ["随开随传", "打开程序即按配置上传，关闭或从托盘退出后即停止"],
+  ["默认采集序列码", "配置收集端后随全量详细配置一起上传"],
+  ["本机系统清单", "IP、MAC、程序与补丁仅发送到你配置的服务器"],
 ];
 
-export default function AboutPage() {
+interface Props {
+  uploadStatus: UploadStatus | null;
+  onUpload: () => void;
+}
+
+export default function AboutPage({ uploadStatus, onUpload }: Props) {
   const toast = useToast();
   const [info, setInfo] = useState<AppInfo | null>(null);
 
@@ -28,7 +35,7 @@ export default function AboutPage() {
   }, [toast]);
 
   // 显示时去掉协议头;后端还没返回时先用固定地址
-  const repoText = (info?.repository ?? "https://github.com/eternity4719/furnace").replace(/^https?:\/\//, "");
+  const repoText = (info?.repository ?? "https://github.com/chensnails/furnace").replace(/^https?:\/\//, "");
 
   return (
     <div className="page-in mx-auto flex w-full max-w-[600px] flex-col items-center px-6 pt-12 pb-10 text-center">
@@ -37,7 +44,10 @@ export default function AboutPage() {
       </div>
       <h1 className="mt-4 text-[26px] font-bold tracking-[0.12em]">炉大师</h1>
       <div className="num mt-1 text-[13px] text-hint">版本 {info?.version ?? "…"}</div>
-      <p className="mt-4 text-[15px] text-ash-400">开源、无广告、不联网的电脑配置查看与跑分工具</p>
+      <p className="mt-4 text-[15px] text-ash-400">开源、无广告的电脑配置查看、跑分与内网资产上报工具</p>
+      <p className="mt-2 text-[13px] text-hint">
+        基于 <span className="num text-ash-400">eternity4719/furnace</span> 二次开发
+      </p>
 
       <button
         onClick={() =>
@@ -51,6 +61,10 @@ export default function AboutPage() {
         </span>
         <span className="text-xs text-hint">在浏览器中打开</span>
       </button>
+
+      <div className="mt-6 w-full text-left">
+        <UploadStatusCard status={uploadStatus} onUpload={onUpload} detailed />
+      </div>
 
       <ul className="mt-8 grid w-full grid-cols-2 gap-x-6 gap-y-4 text-left">
         {PRINCIPLES.map(([title, desc]) => (
@@ -82,6 +96,16 @@ export default function AboutPage() {
             <IconFolder className="h-4 w-4" />
             打开文件夹
           </button>
+        </div>
+        <div className="flex items-center gap-4 px-4 py-3">
+          <dt className="w-16 shrink-0 text-[13px] text-ash-400">上传状态</dt>
+          <dd className="text-[13px]">
+            {info
+              ? info.agent.running
+                ? "已配置收集端，随程序运行"
+                : "未配置（仅本机查看）"
+              : "…"}
+          </dd>
         </div>
         <div className="flex items-center gap-4 px-4 py-3">
           <dt className="w-16 shrink-0 text-[13px] text-ash-400">许可证</dt>

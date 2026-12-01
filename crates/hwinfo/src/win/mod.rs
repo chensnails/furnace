@@ -10,12 +10,16 @@ mod gpu;
 mod memory;
 mod os;
 mod power;
+mod serial;
+mod software;
 mod util;
+mod wifi;
 
 use crate::{CollectError, HardwareInfo};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+pub(crate) use serial::collect as collect_serial_info;
 pub use util::local_time_text;
 
 type SectionResult<T> = Result<T, String>;
@@ -46,6 +50,8 @@ pub fn collect() -> HardwareInfo {
     let computer = spawn(devices::collect_computer);
     let network = spawn(devices::collect_network);
     let audio = spawn(devices::collect_audio);
+    let installed_programs = spawn(software::collect_installed_programs);
+    let hotfixes = spawn(software::collect_hotfixes);
 
     info.cpu = take("处理器", cpu, deadline, &mut errors);
     info.motherboard = take("主板", board, deadline, &mut errors);
@@ -60,6 +66,9 @@ pub fn collect() -> HardwareInfo {
     info.computer = take("整机", computer, deadline, &mut errors).flatten();
     info.network = take("网卡", network, deadline, &mut errors).unwrap_or_default();
     info.audio = take("声卡", audio, deadline, &mut errors).unwrap_or_default();
+    info.installed_programs =
+        take("已安装程序", installed_programs, deadline, &mut errors).unwrap_or_default();
+    info.hotfixes = take("系统更新", hotfixes, deadline, &mut errors).unwrap_or_default();
 
     info.errors = errors;
     info.elapsed_ms = start.elapsed().as_millis() as u64;

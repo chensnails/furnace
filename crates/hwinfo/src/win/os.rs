@@ -48,6 +48,9 @@ pub fn collect() -> SectionResult<Os> {
             .map(u64::from)
             .map(|t| parse::unix_to_local_date(t, local_offset_secs(t).unwrap_or(0))),
         arch: arch.map(Into::into),
+        hostname: std::env::var("COMPUTERNAME")
+            .ok()
+            .and_then(|name| parse::clean_opt(Some(name))),
     })
 }
 

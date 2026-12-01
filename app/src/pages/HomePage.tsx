@@ -1,11 +1,12 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import type { BenchRecord, GpuAdapter, HardwareInfo, Volume } from "../lib/api";
+import type { BenchRecord, GpuAdapter, HardwareInfo, UploadStatus, Volume } from "../lib/api";
 import { CATEGORY_NAMES, api } from "../lib/api";
 import { errText, fmtDate, fmtNumber } from "../lib/format";
 import { BENCH_ORDER, headline } from "../lib/metrics";
 import BenchOptionsPanel, { needBytes, type UiBenchOptions } from "../components/BenchOptionsPanel";
 import ConfigSheet, { ConfigSheetSkeleton } from "../components/ConfigSheet";
-import { IconAlert, IconChevron } from "../components/Icons";
+import UploadStatusCard from "../components/UploadStatusCard";
+import { IconAlert, IconChevron, IconSerial } from "../components/Icons";
 
 interface Props {
   info: HardwareInfo | null;
@@ -17,10 +18,13 @@ interface Props {
   onStart: () => void;
   onOpenResult: (r: BenchRecord) => void;
   onOpenDetail: () => void;
+  onOpenSerials: () => void;
+  uploadStatus: UploadStatus | null;
+  onUpload: () => void;
 }
 
 export default function HomePage(props: Props) {
-  const { info, infoError, onRetryInfo, latest, opts, setOpts, onStart, onOpenResult, onOpenDetail } = props;
+  const { info, infoError, onRetryInfo, latest, opts, setOpts, onStart, onOpenResult, onOpenDetail, onOpenSerials, uploadStatus, onUpload } = props;
   const [showOpts, setShowOpts] = useState(false);
   const [disks, setDisks] = useState<Volume[] | null>(null);
   const [gpus, setGpus] = useState<GpuAdapter[] | null>(null);
@@ -182,6 +186,18 @@ export default function HomePage(props: Props) {
           </div>
         )}
       </section>
+
+      <button
+        onClick={onOpenSerials}
+        className="flex items-center gap-2.5 rounded-md border border-ash-800 bg-ash-900 px-4 py-2.5 text-left transition-colors hover:border-ember"
+      >
+        <IconSerial className="h-4 w-4 shrink-0 text-ember" />
+        <span className="min-w-0 flex-1 text-[13px] text-ash-400">
+          序列码采集已默认开启；配置收集端后会随普通配置一起上传，不进入跑分记录和分享图。
+        </span>
+        <span className="shrink-0 text-[13px] text-ember">查看序列码 →</span>
+      </button>
+      <UploadStatusCard status={uploadStatus} onUpload={onUpload} />
 
       {/* 配置单 */}
       {infoError && !info && (

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0f0d0c">
+  <title>炉大师 · 设备收集中心</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+  <section id="login-view" class="login-shell">
+    <div class="login-card panel">
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <p class="eyebrow">FURNACE COLLECTION</p>
+      <h1>炉大师收集中心</h1>
+      <p class="muted">连接内网设备，查看硬件、序列号快照与实时遥测。</p>
+      <form id="login-form">
+        <label for="username-input">用户名</label>
+        <input id="username-input" name="username" type="text" autocomplete="username" spellcheck="false" maxlength="64" required placeholder="请输入管理用户名">
+        <label for="password-input">密码</label>
+        <input id="password-input" name="password" type="password" autocomplete="current-password" minlength="8" required placeholder="请输入管理密码">
+        <button id="login-button" class="primary" type="submit">进入控制台</button>
+        <p id="login-error" class="error-text" role="alert" hidden></p>
+      </form>
+      <p class="security-note">登录凭据仅保存在当前标签页的会话存储中，关闭标签页即失效。</p>
+    </div>
+  </section>
+
+  <div id="dashboard-view" class="app-shell" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark small" aria-hidden="true"><span></span></div>
+        <div><strong>炉大师</strong><span>设备收集中心</span></div>
+      </div>
+      <nav class="breadcrumbs" aria-label="当前位置">
+        <span>设备中心</span><span class="crumb-sep" aria-hidden="true">/</span><span id="nav-current">全部设备</span>
+      </nav>
+      <div class="topbar-actions">
+        <span id="connection-status" class="status"><i></i>已连接</span>
+        <button id="logout-button" class="ghost" type="button">退出</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="overview" aria-label="收集概览">
+        <div><p class="eyebrow">LOCAL INVENTORY</p><h1>内网设备资产</h1><p id="overview-copy" class="muted">正在读取设备列表…</p></div>
+        <div class="metrics">
+          <div class="metric"><span>设备</span><strong id="device-count">—</strong></div>
+          <div class="metric"><span>在线</span><strong id="online-count">—</strong></div>
+          <div class="metric"><span>快照版本</span><strong id="snapshot-count">—</strong></div>
+        </div>
+      </section>
+
+      <div class="content-grid">
+        <aside class="device-panel panel" aria-label="设备列表">
+          <div class="panel-heading">
+            <div><p class="eyebrow">DEVICES</p><h2>设备列表</h2></div>
+            <button id="refresh-button" class="icon-button refresh" type="button" title="刷新设备列表" aria-label="刷新设备列表">↻ 刷新</button>
+          </div>
+          <label class="search-box" for="device-search"><span aria-hidden="true">⌕</span><input id="device-search" type="search" placeholder="搜索主机名、IP、MAC、整机、系统…" autocomplete="off"></label>
+          <p id="list-message" class="muted small" role="status">加载中</p>
+          <div id="device-list" class="device-list"></div>
+        </aside>
+
+        <section id="detail-panel" class="detail-panel panel" aria-label="设备详情">
+          <div id="empty-state" class="empty-state">
+            <div class="empty-graphic" aria-hidden="true"><span></span><span></span><span></span></div>
+            <h2>选择一台设备</h2>
+            <p class="muted">从左侧列表查看版本时间线、比较差异或导出完整 JSON。</p>
+          </div>
+          <div id="device-detail" hidden>
+            <div class="detail-heading">
+              <div><p id="detail-id" class="eyebrow"></p><h2 id="detail-hostname"></h2><p id="detail-machine" class="muted"></p></div>
+              <div class="detail-actions">
+                <span id="detail-count" class="badge"></span>
+                <button id="delete-button" class="danger compact" type="button" hidden>删除设备</button>
+              </div>
+            </div>
+            <dl id="device-meta" class="device-meta"></dl>
+            <section class="telemetry-section" aria-label="实时遥测">
+              <div class="section-title"><h3>实时状态</h3><span id="telemetry-age" class="badge">尚无遥测</span></div>
+              <div id="telemetry-empty" class="telemetry-empty muted small">该设备尚未上报遥测。在设备上打开炉大师客户端后会在此显示 CPU、内存、磁盘与网络状态。</div>
+              <div id="telemetry-live" hidden>
+                <div class="live-grid">
+                  <article class="live-card"><span>CPU</span><strong id="live-cpu">—</strong><small id="live-cpu-extra"></small><div id="cpu-meter" class="live-meter" aria-hidden="true"></div></article>
+                  <article class="live-card"><span>内存</span><strong id="live-memory">—</strong><small id="live-memory-extra"></small><div id="memory-meter" class="live-meter" aria-hidden="true"></div></article>
+                  <article class="live-card"><span>运行时间</span><strong id="live-uptime">—</strong><small id="live-agent"></small></article>
+                </div>
+                <div class="chart-wrap">
+                  <div class="chart-header"><span>使用率（%）</span><span class="muted small">采样时间</span></div>
+                  <div class="chart-plot">
+                    <div class="chart-y-axis" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+                    <div class="chart-canvas">
+                      <svg id="telemetry-chart" class="telemetry-chart" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label="CPU 与内存使用率趋势，纵轴为使用率百分比，横轴为采样时间">
+                        <defs>
+                          <linearGradient id="cpu-fill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="#ff7a2f" stop-opacity=".28"></stop>
+                            <stop offset="100%" stop-color="#ff7a2f" stop-opacity="0"></stop>
+                          </linearGradient>
+                          <linearGradient id="memory-fill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="#82b6e8" stop-opacity=".22"></stop>
+                            <stop offset="100%" stop-color="#82b6e8" stop-opacity="0"></stop>
+                          </linearGradient>
+                        </defs>
+                        <path class="chart-grid" d="M0 4H600 M0 32H600 M0 60H600 M0 88H600 M0 116H600"></path>
+                        <path id="cpu-area" class="chart-area cpu-area" d=""></path>
+                        <path id="memory-area" class="chart-area memory-area" d=""></path>
+                        <path id="cpu-line" class="chart-line cpu-line" d=""></path>
+                        <path id="memory-line" class="chart-line memory-line" d=""></path>
+                      </svg>
+                    </div>
+                  </div>
+                  <div class="chart-x-axis" aria-hidden="true"><span id="chart-time-start">—</span><span id="chart-time-mid">—</span><span id="chart-time-end">—</span></div>
+                  <div class="chart-legend"><span><i class="cpu-dot"></i>CPU <b id="legend-cpu">—</b></span><span><i class="memory-dot"></i>内存 <b id="legend-memory">—</b></span><span id="chart-range" class="muted small"></span></div>
+                </div>
+                <div class="live-columns">
+                  <div><h4>磁盘</h4><div id="live-disks" class="live-list"></div></div>
+                  <div><h4>网络</h4><div id="live-network" class="live-list"></div></div>
+                </div>
+              </div>
+            </section>
+            <section class="parts-section" aria-label="零部件更换检测">
+              <div class="section-title"><h3>零部件更换</h3><span id="parts-status" class="badge">—</span></div>
+              <p id="parts-summary" class="muted small">正在读取序列号历史…</p>
+              <div id="parts-list" class="parts-list" hidden></div>
+            </section>
+            <section class="hardware-section" aria-label="硬件配置">
+              <div class="section-title"><h3>硬件配置</h3><span id="hardware-source" class="badge">尚无快照</span></div>
+              <p id="hardware-empty" class="muted small">正在读取最新快照…</p>
+              <div id="hardware-summary" class="hardware-summary" hidden></div>
+              <div id="hardware-sections" class="hardware-sections" hidden></div>
+              <div id="hardware-errors" class="hw-errors" hidden></div>
+            </section>
+            <div class="timeline-heading"><h3>版本时间线</h3><button id="compare-button" class="primary compact" type="button" disabled>比较所选版本</button></div>
+            <p class="muted small">点击两个版本进行比较；点击“查看 JSON”查看含序列号的完整快照。</p>
+            <div id="snapshot-list" class="snapshot-list"></div>
+            <section id="comparison-section" class="comparison-section" hidden>
+              <div class="section-title"><h3>版本差异</h3><span id="change-count" class="badge"></span></div>
+              <p id="compare-summary" class="muted small"></p>
+              <div id="changes-list" class="changes-list"></div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="json-dialog" class="json-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">SNAPSHOT</p><h2 id="json-title">完整快照</h2></div><button id="close-json" class="icon-button" type="button" aria-label="关闭">×</button></div>
+    <p class="warning-text">此内容包含设备序列号，请仅在受信任的内网查看与分享。</p>
+    <pre id="json-content" tabindex="0"></pre>
+    <div class="dialog-actions"><span id="copy-status" class="muted small" role="status"></span><button id="copy-json" class="primary compact" type="button">复制 JSON</button></div>
+  </dialog>
+  <dialog id="delete-dialog" class="json-dialog confirm-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">DELETE DEVICE</p><h2>删除设备</h2></div><button id="close-delete" class="icon-button" type="button" aria-label="关闭">×</button></div>
+    <p id="delete-target" class="warning-text"></p>
+    <p class="muted small">将立即删除该设备的全部快照与遥测记录，客户端下次上报时会重新建立记录。此操作不可撤销。</p>
+    <div class="dialog-actions"><button id="cancel-delete" class="ghost" type="button">取消</button><button id="confirm-delete" class="danger" type="button">确认删除</button></div>
+  </dialog>
+  <div id="toast" class="toast" role="alert" hidden></div>
+  <noscript><p class="noscript">此 Dashboard 需要启用 JavaScript。</p></noscript>
+</body>
+</html>

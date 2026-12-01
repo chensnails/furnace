@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
-import { FlameMark, IconDetail, IconHistory, IconInfo, IconOverview } from "./Icons";
+import { FlameMark, IconDetail, IconHistory, IconInfo, IconOverview, IconSerial } from "./Icons";
 
-export type Tab = "home" | "detail" | "history" | "about";
+export type Tab = "home" | "detail" | "serials" | "history" | "about";
 
 const MAIN: { key: Tab; label: string; icon: ReactNode }[] = [
   { key: "home", label: "总览", icon: <IconOverview /> },
   { key: "detail", label: "详情", icon: <IconDetail /> },
+  { key: "serials", label: "序列码", icon: <IconSerial /> },
   { key: "history", label: "历史", icon: <IconHistory /> },
 ];
 

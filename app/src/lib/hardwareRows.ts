@@ -1,6 +1,6 @@
 // 把 HardwareInfo 摊成"分类 → 条目组 → 名称/值"三层,配置详情页按它画表格、按行复制
 
-import type { Gpu, HardwareInfo } from "./api";
+import type { Gpu, HardwareInfo, WifiInfo } from "./api";
 import {
   UNKNOWN,
   fmtBinary,
@@ -51,6 +51,8 @@ export type SectionKey =
   | "net"
   | "audio"
   | "os"
+  | "programs"
+  | "updates"
   | "battery";
 
 export interface Section {
@@ -69,6 +71,31 @@ function row(label: string, value: string | null | undefined): Row {
 
 export function rowCopyText(r: Row): string {
   return `${r.label}:${r.value.split("\n").join(",")}`;
+}
+
+function wifiChannel(wifi: WifiInfo): string | null {
+  const parts: string[] = [];
+  if (wifi.channel != null) parts.push(`信道 ${wifi.channel}`);
+  if (wifi.frequency_mhz != null) {
+    parts.push(`${wifi.frequency_mhz} MHz`);
+    const band = wifiBand(wifi.frequency_mhz);
+    if (band) parts.push(band);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+function wifiBand(mhz: number): string | null {
+  if (mhz >= 2400 && mhz <= 2500) return "2.4 GHz";
+  if (mhz >= 4900 && mhz <= 5900) return "5 GHz";
+  if (mhz >= 5925 && mhz <= 7125) return "6 GHz";
+  return null;
+}
+
+function wifiRates(wifi: WifiInfo): string | null {
+  const parts: string[] = [];
+  if (wifi.rx_mbps != null) parts.push(`接收 ${fmtMbps(wifi.rx_mbps)}`);
+  if (wifi.tx_mbps != null) parts.push(`发送 ${fmtMbps(wifi.tx_mbps)}`);
+  return parts.length > 0 ? parts.join(" · ") : null;
 }
 
 export function buildSections(info: HardwareInfo): Section[] {
@@ -213,6 +240,16 @@ export function buildSections(info: HardwareInfo): Section[] {
           row("名称", n.name),
           row("状态", fmtLink(n.connected, null)),
           row("速率", n.connected ? mapOr(n.speed_mbps, fmtMbps) : "未连接"),
+          row("IP 地址", n.ip_addresses.length > 0 ? n.ip_addresses.join("\n") : null),
+          row("MAC 地址", n.mac_address),
+          ...(n.wifi
+            ? [
+                row("Wi-Fi", n.wifi.ssid),
+                row("Wi-Fi 信道", wifiChannel(n.wifi)),
+                row("Wi-Fi 信号", mapOr(n.wifi.signal_percent, (v) => `${v}%`)),
+                row("Wi-Fi 速率", wifiRates(n.wifi)),
+              ]
+            : []),
         ],
       })),
     },
@@ -237,12 +274,40 @@ export function buildSections(info: HardwareInfo): Section[] {
             row("功能更新", os?.display_version),
             row("内部版本", os?.build),
             row("位数", os?.arch),
+            row("主机名", os?.hostname),
             row("安装日期", os?.install_date),
           ],
         },
       ],
     },
   ];
+
+  sections.push(
+    {
+      key: "programs",
+      title: "已安装程序",
+      errors: errorsOf("已安装程序"),
+      empty: info.installed_programs.length === 0 ? "没有读到已安装程序" : undefined,
+      groups: info.installed_programs.map((p) => ({
+        title: orUnknown(p.name),
+        rows: [
+          row("版本", p.version),
+          row("厂商", p.publisher),
+          row("安装日期", p.installed_on),
+        ],
+      })),
+    },
+    {
+      key: "updates",
+      title: "系统更新",
+      errors: errorsOf("系统更新"),
+      empty: info.hotfixes.length === 0 ? "没有读到更新补丁" : undefined,
+      groups: info.hotfixes.map((patch) => ({
+        title: orUnknown(patch.id),
+        rows: [row("说明", patch.description), row("安装日期", patch.installed_on)],
+      })),
+    },
+  );
 
   // 整机型号只有品牌机、笔记本才有,放最前面
   const pc = info.computer;

@@ -24,18 +24,48 @@ const PLACEHOLDERS: &[&str] = &[
 ];
 
 /// 去掉首尾空白、把连续空白压成一个;空串和 OEM 占位符返回 `None`。
+/// WMI 偶尔在字符串里混入不可见控制字符(USB 盘序列号常见),界面会显示成方框,这里一并去掉。
 pub fn clean(s: &str) -> Option<String> {
-    let joined = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = joined.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    let text: String = s
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect();
+    let trimmed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if trimmed.is_empty() || PLACEHOLDERS.contains(&trimmed.to_ascii_lowercase().as_str()) {
         return None;
     }
-    Some(trimmed.to_string())
+    Some(trimmed)
 }
 
 /// `Option<String>` 版本的 [`clean`]。
 pub fn clean_opt(s: Option<String>) -> Option<String> {
     s.as_deref().and_then(clean)
+}
+
+pub fn clean_serial(s: &str) -> Option<String> {
+    let value = clean(s)?;
+    let lower = value.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "serial number"
+            | "system serial number"
+            | "base board serial number"
+            | "not provided"
+            | "not present"
+            | "default"
+    ) {
+        return None;
+    }
+    let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = compact.as_bytes();
+    if bytes.len() >= 4 && bytes.iter().all(|&b| b == b'0' || b == b'*') {
+        return None;
+    }
+    if bytes.len() >= 8 && bytes.iter().all(|&b| b == b'F' || b == b'f') {
+        return None;
+    }
+    Some(value)
 }
 
 /// CPU 厂商:WMI 和 CPUID 给的都是 `AuthenticAMD` / `GenuineIntel` 这种。
@@ -363,6 +393,8 @@ pub struct EdidInfo {
     pub name: Option<String>,
     /// 对角线英寸,保留一位小数
     pub diagonal_inch: Option<f32>,
+    /// EDID 里的显示器序列号
+    pub serial: Option<String>,
 }
 
 /// 解析 EDID 基本块(前 128 字节)。头不对返回 `None`。
@@ -385,6 +417,7 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidInfo> {
     // 四个 18 字节描述符:像素时钟非零的是详细时序(带毫米级尺寸),否则看标签
     let mut name = None;
     let mut fallback_name = None;
+    let mut descriptor_serial = None;
     let mut size_mm: Option<(u32, u32)> = None;
     for i in 0..4 {
         let d = &edid[54 + i * 18..54 + (i + 1) * 18];
@@ -398,6 +431,8 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidInfo> {
             }
         } else if d[3] == 0xFC {
             name = descriptor_text(d);
+        } else if d[3] == 0xFF {
+            descriptor_serial = descriptor_text(d).as_deref().and_then(clean_serial);
         } else if d[3] == 0xFE {
             // 有多个 0xFE 时通常第一个是厂商、最后一个是面板型号(如 `B140HAN04.0`)
             fallback_name = descriptor_text(d).or(fallback_name);
@@ -414,10 +449,13 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidInfo> {
         ((mm / 25.4 * 10.0).round() / 10.0) as f32
     });
 
+    let raw_serial = u32::from_le_bytes([edid[12], edid[13], edid[14], edid[15]]);
+    let binary_serial = (raw_serial != 0 && raw_serial != u32::MAX).then(|| raw_serial.to_string());
     Some(EdidInfo {
         manufacturer: letters,
         name,
         diagonal_inch,
+        serial: descriptor_serial.or(binary_serial),
     })
 }
 
@@ -530,6 +568,21 @@ mod tests {
             clean("Intel(R)  Core(TM)   i7"),
             Some("Intel(R) Core(TM) i7".into())
         );
+        // 控制字符不可见,留着会显示成方框
+        assert_eq!(clean("USB\u{1}  3.0"), Some("USB 3.0".into()));
+    }
+
+    #[test]
+    fn 序列号清理() {
+        assert_eq!(clean_serial("  SN-ABC-123  "), Some("SN-ABC-123".into()));
+        assert_eq!(clean_serial("S N 001"), Some("S N 001".into()));
+        assert_eq!(clean_serial("System Serial Number"), None);
+        assert_eq!(clean_serial("000000000000"), None);
+        assert_eq!(clean_serial("FFFFFFFF"), None);
+        assert_eq!(clean_serial("Not Specified"), None);
+        // USB 盘序列号末尾可能带不可见控制字符
+        assert_eq!(clean_serial("0000000005\u{6}\u{18}"), Some("0000000005".into()));
+        assert_eq!(clean_serial("\u{1}"), None);
     }
 
     #[test]
@@ -783,6 +836,24 @@ mod tests {
         assert_eq!(info.manufacturer.as_deref(), Some("GSM"));
         assert_eq!(info.name.as_deref(), Some("LG ULTRAGEAR"));
         assert_eq!(info.diagonal_inch, Some(27.0));
+    }
+
+    #[test]
+    fn edid_二进制序列号() {
+        let mut e = sample_edid();
+        e[12..16].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        let info = parse_edid(&e).unwrap();
+        assert_eq!(info.serial.as_deref(), Some("305419896"));
+    }
+
+    #[test]
+    fn edid_文本序列号优先() {
+        let mut e = sample_edid();
+        e[12..16].copy_from_slice(&1u32.to_le_bytes());
+        e[90..95].copy_from_slice(&[0, 0, 0, 0xFF, 0]);
+        e[95..108].copy_from_slice(b"SN-EDID-001\n ");
+        let info = parse_edid(&e).unwrap();
+        assert_eq!(info.serial.as_deref(), Some("SN-EDID-001"));
     }
 
     #[test]

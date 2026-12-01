@@ -1,0 +1,13 @@
+/target
+/app/node_modules
+/app/dist
+/app/src-tauri/gen
+/.git
+**/furnace-upload.json
+**/furnace-server.json
+**/furnace-data
+**/client-id.txt
+**/.env
+**/*.db
+**/*.db-wal
+**/*.db-shm

@@ -1,0 +1,1577 @@
+"use strict";
+
+(() => {
+  const SESSION_KEY = "furnace-server.credentials";
+  const ONLINE_WINDOW_MS = 120000;
+  // Device list virtualization. Keep in sync with --device-row in styles.css.
+  const DEVICE_ROW = 138;
+  const DEVICE_OVERSCAN = 4;
+  const byId = (id) => document.getElementById(id);
+  const loginView = byId("login-view");
+  const dashboardView = byId("dashboard-view");
+  const loginForm = byId("login-form");
+  const usernameInput = byId("username-input");
+  const passwordInput = byId("password-input");
+  const loginButton = byId("login-button");
+  const loginError = byId("login-error");
+  const deviceList = byId("device-list");
+  const deviceSearch = byId("device-search");
+  const listMessage = byId("list-message");
+  const emptyState = byId("empty-state");
+  const deviceDetail = byId("device-detail");
+  const snapshotList = byId("snapshot-list");
+  const compareButton = byId("compare-button");
+  const comparisonSection = byId("comparison-section");
+  const changesList = byId("changes-list");
+  const partsStatus = byId("parts-status");
+  const partsSummary = byId("parts-summary");
+  const partsList = byId("parts-list");
+  const jsonDialog = byId("json-dialog");
+  const jsonContent = byId("json-content");
+  const copyStatus = byId("copy-status");
+  const deleteDialog = byId("delete-dialog");
+  const deleteButton = byId("delete-button");
+  const toast = byId("toast");
+
+  let credentials = readCredentials();
+  let clients = [];
+  let currentClientId = null;
+  let currentClient = null;
+  let snapshots = [];
+  let selectedSnapshots = [];
+  let currentJson = "";
+  let toastTimer = null;
+  let detailsRequest = 0;
+  let telemetryRequest = 0;
+  let hardwareRequest = 0;
+  let deleteTarget = null;
+  let pollTimer = null;
+  let filteredClients = [];
+  let deviceWindow = null;
+  let deviceScrollFrame = 0;
+
+  class AuthError extends Error {}
+
+  function readCredentials() {
+    try { return sessionStorage.getItem(SESSION_KEY) || ""; } catch { return ""; }
+  }
+
+  function saveCredentials(value) {
+    try {
+      if (value) sessionStorage.setItem(SESSION_KEY, value);
+      else sessionStorage.removeItem(SESSION_KEY);
+    } catch { /* The in-memory credentials still work for this page. */ }
+  }
+
+  function encodeCredentials(username, password) {
+    const bytes = new TextEncoder().encode(`${username}:${password}`);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  }
+
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function clear(node) {
+    node.replaceChildren();
+  }
+
+  async function api(path, options = {}) {
+    if (!credentials) throw new AuthError("请先登录");
+    const headers = new Headers(options.headers || {});
+    headers.set("Authorization", `Basic ${credentials}`);
+    let response;
+    try {
+      response = await fetch(path, { ...options, headers, cache: "no-store" });
+    } catch {
+      throw new Error("无法连接收集端，请检查网络或服务状态");
+    }
+    if (response.status === 401) {
+      logout("登录已失效，请重新输入用户名和密码");
+      throw new AuthError("登录已失效");
+    }
+    let data;
+    try { data = await response.json(); } catch { throw new Error("服务端返回了无法解析的响应"); }
+    if (!response.ok) throw new Error(data.error || `请求失败（HTTP ${response.status}）`);
+    return data;
+  }
+
+  function showToast(message) {
+    toast.textContent = message;
+    toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
+  }
+
+  function setConnection(online) {
+    const status = byId("connection-status");
+    status.classList.toggle("offline", !online);
+    status.replaceChildren(element("i"), document.createTextNode(online ? "已连接" : "连接异常"));
+  }
+
+  function showDashboard() {
+    loginView.hidden = true;
+    dashboardView.hidden = false;
+    setConnection(true);
+  }
+
+  function showLogin(message = "") {
+    stopPolling();
+    credentials = "";
+    saveCredentials("");
+    dashboardView.hidden = true;
+    loginView.hidden = false;
+    loginError.textContent = message;
+    loginError.hidden = !message;
+    loginButton.disabled = false;
+    loginButton.textContent = "进入控制台";
+    usernameInput.value = "";
+    passwordInput.value = "";
+    clients = [];
+    currentClientId = null;
+    currentClient = null;
+    telemetryRequest += 1;
+    detailsRequest += 1;
+    hardwareRequest += 1;
+    if (jsonDialog.open) jsonDialog.close();
+    if (deleteDialog.open) deleteDialog.close();
+    usernameInput.focus();
+  }
+
+  function logout(message = "") {
+    showLogin(message);
+    if (message) showToast(message);
+  }
+
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  function startPolling() {
+    stopPolling();
+    pollTimer = setInterval(() => { void refreshLive(); }, 10000);
+  }
+
+  async function refreshLive() {
+    if (document.hidden || dashboardView.hidden) return;
+    await loadClients(currentClientId, { silent: true });
+    if (currentClientId) await loadTelemetry(currentClientId);
+  }
+
+  async function loadClients(preferredId = currentClientId, { silent = false } = {}) {
+    if (!silent) listMessage.textContent = "正在读取设备…";
+    byId("refresh-button").disabled = !silent;
+    try {
+      const data = await api("/api/clients");
+      clients = Array.isArray(data.clients) ? data.clients : [];
+      setConnection(true);
+      renderClients();
+      if (preferredId && clients.some((client) => client.client_id === preferredId)) {
+        currentClientId = preferredId;
+        renderClients();
+        if (!silent) await loadDetails(preferredId);
+      } else if (!clients.some((client) => client.client_id === currentClientId)) {
+        currentClientId = null;
+        currentClient = null;
+        showEmptyDetail();
+      }
+    } catch (error) {
+      if (error instanceof AuthError) return;
+      if (!silent) {
+        setConnection(false);
+        listMessage.textContent = error.message;
+        showToast(error.message);
+      }
+    } finally {
+      byId("refresh-button").disabled = false;
+    }
+  }
+
+  function renderClients({ resetScroll = false } = {}) {
+    const query = deviceSearch.value.trim().toLocaleLowerCase();
+    const compactQuery = query.replace(/[\s:-]/g, "");
+    const filtered = clients.filter((client) => {
+      const fields = [
+        client.client_id,
+        client.hostname,
+        client.manufacturer,
+        client.model,
+        client.os_name,
+        ...(client.ip_addresses || []),
+        ...(client.mac_addresses || []),
+      ]
+        .filter(Boolean)
+        .map((field) => String(field).toLocaleLowerCase());
+      if (fields.join(" ").includes(query)) return true;
+      // MAC 常见 AA:BB:CC 与 aa-bb-cc 两种写法，去掉分隔符再比一次
+      return compactQuery !== "" && fields.join("").replace(/[\s:-]/g, "").includes(compactQuery);
+    });
+    const onlineCount = clients.filter(isOnline).length;
+    byId("device-count").textContent = String(clients.length);
+    byId("online-count").textContent = String(onlineCount);
+    byId("snapshot-count").textContent = String(clients.reduce((total, client) => total + (Number(client.snapshot_count) || 0), 0));
+    byId("overview-copy").textContent = clients.length
+      ? `共 ${clients.length} 台设备 · 数据仅存储于内网收集端`
+      : "尚无设备上报，请在客户端配置收集端地址与令牌。";
+    listMessage.textContent = query
+      ? `找到 ${filtered.length} 台设备`
+      : `${clients.length} 台设备 · 在线 ${onlineCount} 台`;
+
+    filteredClients = filtered;
+    deviceWindow = null;
+    clear(deviceList);
+    if (resetScroll) deviceList.scrollTop = 0;
+    if (!filtered.length) {
+      if (clients.length) deviceList.append(element("p", "muted small", "没有匹配的设备。"));
+      return;
+    }
+    const spacer = element("div", "device-virtual-spacer");
+    spacer.style.height = `${filtered.length * DEVICE_ROW}px`;
+    deviceWindow = element("div", "device-virtual-window");
+    deviceList.append(spacer, deviceWindow);
+    renderDeviceWindow();
+  }
+
+  /** 只渲染可视区附近的设备卡片，设备数量增长时 DOM 节点数保持恒定。 */
+  function renderDeviceWindow() {
+    if (!deviceWindow) return;
+    const scrollTop = deviceList.scrollTop;
+    const viewport = Math.max(deviceList.clientHeight, 320);
+    const start = Math.max(0, Math.floor(scrollTop / DEVICE_ROW) - DEVICE_OVERSCAN);
+    const end = Math.min(filteredClients.length, Math.ceil((scrollTop + viewport) / DEVICE_ROW) + DEVICE_OVERSCAN);
+    clear(deviceWindow);
+    for (let index = start; index < end; index += 1) {
+      deviceWindow.append(createDeviceCard(filteredClients[index]));
+    }
+    deviceWindow.style.transform = `translateY(${start * DEVICE_ROW}px)`;
+  }
+
+  function createDeviceCard(client) {
+    const online = isOnline(client);
+    const card = element("button", `device-card${client.client_id === currentClientId ? " active" : ""}${online ? " is-online" : ""}`);
+    card.type = "button";
+    card.dataset.clientId = client.client_id;
+    card.setAttribute("aria-pressed", String(client.client_id === currentClientId));
+    const top = element("div", "device-card-top");
+    const badges = element("div", "device-card-badges");
+    badges.append(element("span", "badge", `${client.snapshot_count || 0} 个版本`));
+    if (Number(client.part_change_versions) > 0) {
+      badges.append(element("span", "badge hw-change-badge", `${client.part_change_versions} 次部件更换`));
+    }
+    top.append(element("strong", "", client.hostname || "未知主机"), badges);
+    const machine = [client.manufacturer, client.model].filter(Boolean).join(" ") || "整机信息未知";
+    card.append(top, element("p", "", machine), element("p", "", `${client.os_name || "系统未知"} · ${formatTime(client.last_seen)}`));
+    // IP 会随 DHCP 变，展示最近一次采样值，便于确认搜索命中的是哪台
+    const rawIps = client.ip_addresses || [];
+    const primaryIp = rawIps.find((ip) => ip.includes(".")) || rawIps[0];
+    const primaryMac = (client.mac_addresses || [])[0];
+    const addressLine = [primaryIp && `IP ${primaryIp}`, primaryMac && `MAC ${primaryMac}`].filter(Boolean).join(" · ");
+    if (addressLine) card.append(element("p", "muted small", addressLine));
+    const live = hasTelemetry(client)
+      ? `CPU ${formatPercent(client.cpu_percent)} · 内存 ${formatPercent(client.memory_percent)} · ${relativeTime(client.telemetry_at)}`
+      : "尚无实时遥测";
+    card.append(element("p", "live-mini", live));
+    card.addEventListener("click", () => selectClient(client.client_id));
+    return card;
+  }
+
+  function hasTelemetry(client) {
+    return Boolean(client && client.telemetry_at);
+  }
+
+  function isOnline(client) {
+    const stamp = client && (client.telemetry_at || client.last_seen);
+    if (!stamp) return false;
+    const time = new Date(stamp).getTime();
+    return !Number.isNaN(time) && Date.now() - time <= ONLINE_WINDOW_MS;
+  }
+
+  async function selectClient(id) {
+    if (id === currentClientId) return;
+    currentClientId = id;
+    renderClients();
+    await loadDetails(id);
+  }
+
+  async function loadDetails(id) {
+    const requestId = ++detailsRequest;
+    emptyState.hidden = true;
+    deviceDetail.hidden = false;
+    byId("detail-hostname").textContent = "正在读取…";
+    byId("detail-machine").textContent = "";
+    byId("detail-id").textContent = id;
+    byId("nav-current").textContent = "正在读取…";
+    byId("detail-count").textContent = "";
+    deleteButton.hidden = true;
+    clear(byId("device-meta"));
+    clear(snapshotList);
+    clearDetail();
+    clearTelemetry("正在读取遥测…");
+    clearHardware("正在读取硬件快照…");
+    try {
+      const data = await api(`/api/clients/${encodeURIComponent(id)}`);
+      if (requestId !== detailsRequest || currentClientId !== id) return;
+      renderDetails(data);
+      await Promise.all([loadTelemetry(id), loadHardware(id)]);
+    } catch (error) {
+      if (error instanceof AuthError || requestId !== detailsRequest) return;
+      byId("detail-hostname").textContent = "读取失败";
+      byId("detail-machine").textContent = error.message;
+      showToast(error.message);
+    }
+  }
+
+  function renderDetails(data) {
+    const client = data.client;
+    currentClient = client;
+    snapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
+    selectedSnapshots = [];
+    byId("detail-hostname").textContent = client.hostname || "未知主机";
+    byId("nav-current").textContent = client.hostname || "未知主机";
+    byId("detail-machine").textContent = [client.manufacturer, client.model].filter(Boolean).join(" ") || "整机信息未知";
+    byId("detail-count").textContent = `${snapshots.length} 个版本`;
+    const meta = byId("device-meta");
+    clear(meta);
+    const rows = [
+      ["操作系统", client.os_name || "未知"],
+      ["首次上报", formatTime(client.first_seen)],
+      ["最后上报", formatTime(client.last_seen)],
+      ["遥测状态", client.telemetry_at ? relativeTime(client.telemetry_at) : "未上报"],
+      ["部件更换", Number(client.part_change_versions) > 0 ? `${client.part_change_versions} 个版本有变更` : "未检测到"],
+      ["CPU / 内存", `${formatPercent(client.cpu_percent)} / ${formatPercent(client.memory_percent)}`],
+      ["设备标识", client.client_id],
+    ];
+    for (const [label, value] of rows) {
+      const wrapper = element("div");
+      wrapper.append(element("dt", "", label), element("dd", "", value));
+      meta.append(wrapper);
+    }
+    deleteButton.hidden = !currentClient;
+    deleteButton.title = "删除设备及其全部历史记录";
+    renderSnapshots();
+  }
+
+  function showEmptyDetail() {
+    clearDetail();
+    clearTelemetry("尚无遥测");
+    clearHardware("尚无硬件快照");
+    deleteButton.hidden = true;
+    byId("nav-current").textContent = "全部设备";
+    emptyState.hidden = false;
+    deviceDetail.hidden = true;
+  }
+
+  function clearDetail() {
+    clear(snapshotList);
+    snapshots = [];
+    selectedSnapshots = [];
+    comparisonSection.hidden = true;
+    clear(changesList);
+    compareButton.disabled = true;
+  }
+
+  function clearTelemetry(message) {
+    telemetryRequest += 1;
+    byId("telemetry-age").textContent = "尚无遥测";
+    const empty = byId("telemetry-empty");
+    empty.textContent = message;
+    empty.hidden = false;
+    byId("telemetry-live").hidden = true;
+    byId("live-disks").replaceChildren();
+    byId("live-network").replaceChildren();
+    byId("cpu-line").setAttribute("d", "");
+    byId("memory-line").setAttribute("d", "");
+    byId("cpu-area").setAttribute("d", "");
+    byId("memory-area").setAttribute("d", "");
+    clearMeter("cpu-meter");
+    clearMeter("memory-meter");
+    byId("legend-cpu").textContent = "—";
+    byId("legend-memory").textContent = "—";
+    for (const id of ["chart-time-start", "chart-time-mid", "chart-time-end"]) {
+      byId(id).textContent = "—";
+    }
+  }
+
+  async function loadTelemetry(id) {
+    const requestId = ++telemetryRequest;
+    try {
+      const data = await api(`/api/clients/${encodeURIComponent(id)}/telemetry?limit=120`);
+      if (requestId !== telemetryRequest || currentClientId !== id) return;
+      renderTelemetry(data);
+    } catch (error) {
+      if (error instanceof AuthError || requestId !== telemetryRequest) return;
+      byId("telemetry-age").textContent = "遥测读取失败";
+      const empty = byId("telemetry-empty");
+      empty.textContent = error.message;
+      empty.hidden = false;
+      byId("telemetry-live").hidden = true;
+    }
+  }
+
+  function renderTelemetry(data) {
+    const latest = data.latest;
+    const samples = Array.isArray(data.samples) ? data.samples : [];
+    if (!latest || !latest.payload) {
+      clearTelemetry("该设备尚未上报遥测。安装并启动炉大师后台服务后会在此显示实时状态。");
+      return;
+    }
+    const payload = latest.payload;
+    byId("telemetry-empty").hidden = true;
+    byId("telemetry-live").hidden = false;
+    byId("telemetry-age").textContent = `${relativeTime(latest.received_at)}采集`;
+    byId("live-cpu").textContent = formatPercent(payload.cpu.usage_percent);
+    byId("live-cpu-extra").textContent = `${payload.cpu.logical_cores || "—"} 个逻辑核心`;
+    byId("live-memory").textContent = formatPercent(payload.memory.usage_percent);
+    byId("live-memory-extra").textContent = `${formatBytes(payload.memory.used_bytes)} / ${formatBytes(payload.memory.total_bytes)} · 可用 ${formatBytes(payload.memory.available_bytes)}`;
+    byId("live-uptime").textContent = formatUptime(payload.uptime_seconds);
+    byId("live-agent").textContent = `服务 ${payload.agent_version || "版本未知"}`;
+    byId("legend-cpu").textContent = formatPercent(payload.cpu.usage_percent);
+    byId("legend-memory").textContent = formatPercent(payload.memory.usage_percent);
+    setMeter("cpu-meter", payload.cpu.usage_percent);
+    setMeter("memory-meter", payload.memory.usage_percent);
+
+    const cpuPath = chartPath(samples, (sample) => sample.payload?.cpu?.usage_percent);
+    const memoryPath = chartPath(samples, (sample) => sample.payload?.memory?.usage_percent);
+    byId("cpu-line").setAttribute("d", cpuPath);
+    byId("memory-line").setAttribute("d", memoryPath);
+    byId("cpu-area").setAttribute("d", areaPath(cpuPath));
+    byId("memory-area").setAttribute("d", areaPath(memoryPath));
+    byId("chart-range").textContent = samples.length
+      ? `最近 ${samples.length} 次采样 · ${formatTime(samples[0].received_at)} 起`
+      : "暂无趋势数据";
+
+    const times = samples.map((sample) => sample.received_at).filter(Boolean);
+    const clock = (index) => (times[index] ? formatClock(times[index]) : "—");
+    byId("chart-time-start").textContent = clock(0);
+    byId("chart-time-mid").textContent = clock(Math.floor((times.length - 1) / 2));
+    byId("chart-time-end").textContent = clock(times.length - 1);
+
+    const disks = byId("live-disks");
+    clear(disks);
+    if (!Array.isArray(payload.disks) || !payload.disks.length) {
+      disks.append(element("p", "muted small", "无固定磁盘数据"));
+    } else {
+      for (const disk of payload.disks) {
+        const row = element("div", "live-row");
+        row.append(element("span", "", `${disk.mount} · ${formatPercent(disk.usage_percent)}`), element("span", "", `剩余 ${formatBytes(disk.free_bytes)} / ${formatBytes(disk.total_bytes)}`));
+        disks.append(row);
+      }
+    }
+
+    const network = byId("live-network");
+    clear(network);
+    const interfaces = Array.isArray(payload.network) ? payload.network : [];
+    if (!interfaces.length) {
+      network.append(element("p", "muted small", "无活动网络接口"));
+    } else {
+      for (const item of interfaces) {
+        const row = element("div", "live-row net-row");
+        const info = element("div", "net-info");
+        info.append(element("span", "", item.name || `接口 ${item.interface_index}`));
+        const details = [];
+        const link = formatLinkSpeed(item.link_speed_bps);
+        if (link) details.push(`链路 ${link}`);
+        if (Number.isFinite(Number(item.received_bytes_total))) details.push(`累计 ↓ ${formatBytes(item.received_bytes_total)}`);
+        if (Number.isFinite(Number(item.sent_bytes_total))) details.push(`↑ ${formatBytes(item.sent_bytes_total)}`);
+        if (details.length) info.append(element("small", "", details.join(" · ")));
+        row.append(
+          info,
+          element("span", "net-rate", `↓ ${formatRate(item.receive_bytes_per_second)} · ↑ ${formatRate(item.send_bytes_per_second)}`),
+        );
+        network.append(row);
+      }
+    }
+  }
+
+  function formatHardwareValue(value) {
+    if (value === null || value === undefined || value === "") return "未知";
+    return String(value);
+  }
+
+  function hardwareField(label, value) {
+    const wrapper = element("div", "hw-field");
+    wrapper.append(element("dt", "", label), element("dd", "", formatHardwareValue(value)));
+    return wrapper;
+  }
+
+  function hardwareGrid(rows) {
+    const grid = element("dl", "hw-grid");
+    for (const [label, value] of rows) {
+      if (value === undefined) continue;
+      grid.append(hardwareField(label, value));
+    }
+    return grid;
+  }
+
+  function hardwareTags(label, values) {
+    const wrap = element("div", "hw-tags");
+    if (label) wrap.append(element("span", "hw-tag-label", label));
+    let count = 0;
+    for (const value of values) {
+      if (!value) continue;
+      wrap.append(element("span", "hw-tag", String(value)));
+      count += 1;
+    }
+    wrap.hidden = count === 0 && !label;
+    return wrap;
+  }
+
+  function hardwareTable(headers, rows) {
+    const wrap = element("div", "hw-table-wrap");
+    const table = element("table", "hw-table");
+    const head = element("thead");
+    const headRow = element("tr");
+    for (const label of headers) headRow.append(element("th", "", label));
+    head.append(headRow);
+    const body = element("tbody");
+    for (const row of rows) {
+      const tr = element("tr");
+      for (const cell of row) {
+        tr.append(element("td", "", cell === null || cell === undefined || cell === "" ? "—" : String(cell)));
+      }
+      body.append(tr);
+    }
+    table.append(head, body);
+    wrap.append(table);
+    return wrap;
+  }
+
+  function hardwareCard(title, { badge, open = true, body, changes } = {}) {
+    const details = element("details", "hw-card");
+    details.open = open;
+    const history = Array.isArray(changes) ? changes : [];
+    const summary = element("summary", "hw-card-head");
+    summary.append(element("span", "hw-card-title", title));
+    if (badge) summary.append(element("span", "badge", String(badge)));
+    if (history.length) {
+      const latest = history.reduce((acc, item) => (String(item.uploaded_at) > String(acc.uploaded_at) ? item : acc), history[0]);
+      const changeBadge = element("span", "badge hw-change-badge", `${history.length} 处变更`);
+      changeBadge.title = `最近变化：${formatTime(latest.uploaded_at)}`;
+      summary.append(changeBadge);
+    }
+    details.append(summary);
+    if (body || history.length) {
+      const container = element("div", "hw-card-body");
+      if (body) container.append(body);
+      if (history.length) container.append(changeHistoryPanel(history));
+      details.append(container);
+    }
+    return details;
+  }
+
+  const CHANGE_KIND_LABELS = { added: "新增", removed: "移除", changed: "变更" };
+  const FIELD_LABELS = {
+    hostname: "主机名", name: "名称", version: "版本", publisher: "发布者", installed_on: "安装日期",
+    model: "型号", size_bytes: "容量", capacity_bytes: "容量", total_bytes: "总容量", vram_bytes: "显存",
+    bus: "接口", media: "介质", health: "健康", letters: "盘符", serial: "序列号",
+    kind: "类型", rated_mts: "标称速率", configured_mts: "实际速率", part_number: "型号",
+    manufacturer: "厂商", vendor: "厂商", refresh_hz: "刷新率", diagonal_inch: "尺寸", primary: "主显示器",
+    width: "宽度", height: "高度", driver_version: "驱动版本", driver_date: "驱动日期",
+    mac_address: "MAC 地址", ip_addresses: "IP 地址", speed_mbps: "连接速率", connected: "连接状态",
+    wifi: "Wi-Fi", ssid: "SSID", channel: "信道", frequency_mhz: "频率", signal_percent: "信号",
+    rx_mbps: "接收速率", tx_mbps: "发送速率", description: "说明", id: "编号",
+    cores: "核心数", threads: "线程数", base_mhz: "基准频率", max_mhz: "最高频率", socket: "插槽",
+    caches: "缓存", features: "指令集", level: "级别", size_kb: "大小", count: "数量",
+    product: "型号", bios_vendor: "BIOS 厂商", bios_version: "BIOS 版本", bios_date: "BIOS 日期",
+    display_version: "功能更新版本", build: "系统内部版本", arch: "系统架构", install_date: "系统安装日期",
+    channels: "通道", design_mwh: "设计容量", full_mwh: "满充容量", wear_percent: "损耗",
+  };
+  const SECTION_LABELS = {
+    os: "系统", computer: "整机", cpu: "处理器", motherboard: "主板", memory: "内存",
+    modules: "内存条", gpus: "显卡", disks: "磁盘", displays: "显示器", network: "网络",
+    audio: "音频", battery: "电池", installed_programs: "已安装程序", hotfixes: "Windows 更新",
+    serials: "序列号", collected_at: "采集时间", elapsed_ms: "采集耗时", errors: "采集异常",
+  };
+
+  function describeChange(change) {
+    const kind = ["added", "removed", "changed"].includes(change.kind) ? change.kind : "changed";
+    const segments = String(change.path || "").split(".").filter(Boolean);
+    const root = segments[0] || "";
+    const leaf = segments[segments.length - 1] || "";
+    const label = (segment) => SECTION_LABELS[segment] || FIELD_LABELS[segment] || segment;
+    const context = (parts) => parts.map(label).filter((part) => part !== "hardware").join(" · ");
+    if (/^\d+$/.test(leaf) && segments.length >= 2) {
+      return {
+        section: SECTION_LABELS[root] || root,
+        item: context(segments.slice(1, -2)),
+        field: label(segments[segments.length - 2]),
+      };
+    }
+    const field = FIELD_LABELS[leaf];
+    if (!field && kind !== "changed" && segments.length >= 2) {
+      return { section: context(segments.slice(0, -1)), item: leaf, field: "" };
+    }
+    return {
+      section: SECTION_LABELS[root] || root,
+      item: context(segments.slice(1, -1)),
+      field: field || leaf,
+    };
+  }
+
+  function changeValueText(leaf, value) {
+    if (value === null || value === undefined) return "—";
+    if (typeof value === "boolean") return value ? "是" : "否";
+    if (typeof value === "number") {
+      if (leaf.endsWith("_bytes")) return formatBytes(value);
+      if (leaf === "wear_percent") return `${value}%`;
+      return String(value);
+    }
+    if (typeof value === "string") return value.trim() || "—";
+    if (Array.isArray(value)) {
+      if (!value.length) return "—";
+      return value.every((item) => item === null || typeof item !== "object")
+        ? value.join("、")
+        : `${value.length} 个条目`;
+    }
+    for (const key of ["display_name", "name", "model", "id", "description"]) {
+      if (typeof value[key] === "string" && value[key]) return value[key];
+    }
+    return `${Object.keys(value).length} 个字段`;
+  }
+
+  function changeValueContent(change, side) {
+    const fragment = document.createDocumentFragment();
+    const value = change[side];
+    const leaf = String(change.path || "").split(".").pop() || "";
+    if (value === null || value === undefined) {
+      fragment.append(element("span", "chg-none", "—"));
+      return fragment;
+    }
+    const text = changeValueText(leaf, value);
+    const line = element("span", "chg-text", text);
+    if (typeof value !== "object") line.title = text;
+    fragment.append(line);
+    if (typeof value === "object") {
+      const details = element("details", "chg-json");
+      details.append(element("summary", "", "内容"), element("pre", "", JSON.stringify(value, null, 2)));
+      fragment.append(details);
+    }
+    return fragment;
+  }
+
+  function changeRow(change) {
+    const kind = ["added", "removed", "changed"].includes(change.kind) ? change.kind : "changed";
+    const { section, item, field } = describeChange(change);
+    const row = element("tr", `chg-row ${kind}`);
+    const kindCell = element("td", "chg-kind-cell");
+    kindCell.append(element("span", `chg-kind ${kind}`, CHANGE_KIND_LABELS[kind]));
+    const itemCell = element("td", "chg-item-cell");
+    const itemText = item || section;
+    if (itemText) {
+      const label = element("span", "chg-item", itemText);
+      label.title = itemText;
+      itemCell.append(label);
+    }
+    const fieldCell = element("td", "chg-field-cell", field || (itemText ? section : ""));
+    const oldCell = element("td", "chg-value old");
+    oldCell.append(changeValueContent(change, "before"));
+    const newCell = element("td", "chg-value new");
+    newCell.append(changeValueContent(change, "after"));
+    row.append(kindCell, itemCell, fieldCell, oldCell, newCell);
+    return row;
+  }
+
+  function changeHeadRow() {
+    const row = element("tr", "chg-head-row");
+    for (const [label, className] of [
+      ["变更", "chg-kind-cell"],
+      ["对象", "chg-item-cell"],
+      ["字段", "chg-field-cell"],
+      ["旧值", "chg-value"],
+      ["新值", "chg-value"],
+    ]) {
+      row.append(element("th", className, label));
+    }
+    return row;
+  }
+
+  function changeTable() {
+    const scroll = element("div", "chg-scroll");
+    const table = element("table", "chg-table");
+    const head = element("thead");
+    head.append(changeHeadRow());
+    const body = element("tbody");
+    table.append(head, body);
+    scroll.append(table);
+    return { scroll, body };
+  }
+
+  function changeHistoryPanel(changes) {
+    const wrap = element("details", "hw-changes");
+    const groups = new Map();
+    for (const change of changes) {
+      const key = change.snapshot_id;
+      if (!groups.has(key)) groups.set(key, { uploaded_at: change.uploaded_at, items: [] });
+      groups.get(key).items.push(change);
+    }
+    const versions = [...groups.entries()].sort(
+      (left, right) =>
+        String(right[1].uploaded_at).localeCompare(String(left[1].uploaded_at)) || right[0] - left[0],
+    );
+    const head = element("summary", "hw-changes-head");
+    head.append(
+      element("span", "", "变更历史"),
+      element("span", "hw-changes-meta", `${changes.length} 项 · ${versions.length} 个版本`),
+    );
+    wrap.append(head);
+    const body = element("div", "hw-changes-body");
+    const { scroll, body: rows } = changeTable();
+    const limit = 40;
+    for (const [snapshotId, group] of versions) {
+      const headerRow = element("tr", "chg-ver-row");
+      const headerCell = element("td", "chg-ver-cell");
+      headerCell.colSpan = 5;
+      headerCell.append(
+        element("span", "chg-version", `版本 #${snapshotId}`),
+        element("time", "chg-time", formatTime(group.uploaded_at)),
+        element("span", "chg-count", `${group.items.length} 项`),
+      );
+      headerRow.append(headerCell);
+      rows.append(headerRow);
+      const itemRows = [];
+      group.items.forEach((change, index) => {
+        const row = changeRow(change);
+        if (index >= limit) row.hidden = true;
+        itemRows.push(row);
+        rows.append(row);
+      });
+      if (group.items.length > limit) {
+        const moreRow = element("tr", "chg-more-row");
+        const moreCell = element("td");
+        moreCell.colSpan = 5;
+        const more = element("button", "chg-more", `显示全部 ${group.items.length} 项`);
+        more.type = "button";
+        more.addEventListener("click", () => {
+          for (const row of itemRows) row.hidden = false;
+          moreRow.remove();
+        });
+        moreCell.append(more);
+        moreRow.append(moreCell);
+        rows.append(moreRow);
+      }
+    }
+    body.append(scroll);
+    wrap.append(body);
+    return wrap;
+  }
+
+  function cacheLabel(cache) {
+    const sizeKb = Number(cache.size_kb);
+    if (!Number.isFinite(sizeKb) || sizeKb <= 0) return null;
+    const size = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(sizeKb % 1024 ? 1 : 0)} MB` : `${sizeKb} KB`;
+    const kind = cache.kind && cache.kind !== "统一" ? ` ${cache.kind}` : "";
+    const count = Number(cache.count) > 1 ? ` × ${cache.count}` : "";
+    return `L${cache.level}${kind} ${size}${count}`;
+  }
+
+  function diskSummary(disks) {
+    const list = Array.isArray(disks) ? disks.filter((disk) => disk && Number(disk.size_bytes) > 0) : [];
+    if (!list.length) return null;
+    const total = list.reduce((sum, disk) => sum + Number(disk.size_bytes), 0);
+    return `${formatBytes(total)} · ${list.length} 块`;
+  }
+
+  function setHardwareEmpty(message) {
+    const source = byId("hardware-source");
+    source.textContent = "尚无快照";
+    const empty = byId("hardware-empty");
+    empty.textContent = message;
+    empty.hidden = false;
+    for (const id of ["hardware-summary", "hardware-sections", "hardware-errors"]) {
+      const node = byId(id);
+      node.hidden = true;
+      node.replaceChildren();
+    }
+  }
+
+  function clearHardware(message) {
+    hardwareRequest += 1;
+    setHardwareEmpty(message);
+    clearParts(message);
+  }
+
+  async function loadHardware(id) {
+    const requestId = ++hardwareRequest;
+    const latest = snapshots[0];
+    if (!latest) {
+      setHardwareEmpty("该设备尚未上传硬件快照。安装并运行客户端后会自动上传完整配置。");
+      clearParts("该设备尚未上报序列号。");
+      return;
+    }
+    try {
+      const [data, history] = await Promise.all([
+        api(`/api/snapshots/${encodeURIComponent(latest.id)}`),
+        api(`/api/clients/${encodeURIComponent(id)}/changes`),
+      ]);
+      if (requestId !== hardwareRequest || currentClientId !== id) return;
+      renderHardware(data, indexChanges(history.changes));
+      renderParts(history.changes);
+    } catch (error) {
+      if (error instanceof AuthError || requestId !== hardwareRequest) return;
+      setHardwareEmpty(error.message);
+      clearParts(error.message);
+    }
+  }
+
+  function indexChanges(changes) {
+    const index = new Map();
+    for (const change of Array.isArray(changes) ? changes : []) {
+      if (!change || typeof change.path !== "string") continue;
+      if (!index.has(change.path)) index.set(change.path, []);
+      index.get(change.path).push(change);
+    }
+    return index;
+  }
+
+  const PART_LABELS = {
+    computer: "整机",
+    motherboard: "主板",
+    bios: "BIOS",
+    disks: "硬盘",
+    memory: "内存",
+    displays: "显示器",
+  };
+  const PART_OPERATIONS = { replaced: "更换", added: "新增", removed: "移除" };
+
+  function changeSerial(value) {
+    if (typeof value === "string") return value.trim() || null;
+    if (value && typeof value === "object" && typeof value.serial === "string") {
+      return value.serial.trim() || null;
+    }
+    return null;
+  }
+
+  function changeName(value) {
+    if (value && typeof value === "object" && typeof value.name === "string") {
+      return value.name.trim() || null;
+    }
+    return null;
+  }
+
+  function clearParts(message) {
+    partsStatus.textContent = "—";
+    partsStatus.className = "badge";
+    partsSummary.textContent = message;
+    partsList.hidden = true;
+    partsList.replaceChildren();
+  }
+
+  function partEvents(changes) {
+    const events = [];
+    for (const change of Array.isArray(changes) ? changes : []) {
+      const path = String(change.path || "");
+      if (!path.startsWith("serials.")) continue;
+      const segments = path.split(".");
+      const group = segments[1];
+      if (!PART_LABELS[group]) continue;
+      const leaf = segments[segments.length - 1];
+      if (change.kind === "changed" && leaf !== "serial") continue;
+      events.push({
+        snapshot_id: change.snapshot_id,
+        uploaded_at: change.uploaded_at,
+        kind: change.kind === "added" || change.kind === "removed" ? change.kind : "changed",
+        group,
+        name: changeName(change.before) || changeName(change.after),
+        before: changeSerial(change.before),
+        after: changeSerial(change.after),
+      });
+    }
+    return events;
+  }
+
+  /** 把同一版本里的“移除 + 新增”配对成“更换”，没有配对的保留为移除或新增。 */
+  function buildPartCards(events) {
+    const cards = [];
+    const added = events.filter((event) => event.kind === "added");
+    for (const event of events) {
+      if (event.kind === "changed") cards.push({ ...event, kind: "replaced" });
+    }
+    for (const event of events) {
+      if (event.kind !== "removed") continue;
+      const index = added.findIndex((candidate) => candidate.group === event.group);
+      if (index < 0) {
+        cards.push(event);
+        continue;
+      }
+      const [replacement] = added.splice(index, 1);
+      cards.push({
+        group: event.group,
+        kind: "replaced",
+        name: [event.name, replacement.name].filter(Boolean).join(" → ") || null,
+        before: event.before,
+        after: replacement.after,
+      });
+    }
+    cards.push(...added);
+    return cards;
+  }
+
+  function partSerial(text, tone) {
+    return element("span", `part-serial ${tone}`, text || "未知序列号");
+  }
+
+  function partCard(card) {
+    const item = element("article", `part-card ${card.kind}`);
+    const head = element("div", "part-card-head");
+    head.append(element("span", "part-kind", PART_LABELS[card.group]));
+    if (card.name) head.append(element("span", "part-name", card.name));
+    head.append(element("span", `part-op ${card.kind}`, PART_OPERATIONS[card.kind] || "变更"));
+    const serials = element("div", "part-serials");
+    if (card.kind !== "added") serials.append(partSerial(card.before, "old"));
+    if (card.kind === "replaced") serials.append(element("span", "part-arrow", "→"));
+    if (card.kind !== "removed") serials.append(partSerial(card.after, "new"));
+    item.append(head, serials);
+    return item;
+  }
+
+  function renderParts(changes) {
+    const events = partEvents(changes);
+    if (!events.length) {
+      partsStatus.textContent = "序列号稳定";
+      partsStatus.className = "badge parts-stable";
+      partsSummary.textContent = "未检测到零部件更换。序列号不变时只刷新硬件内容，不产生新版本。";
+      partsList.hidden = true;
+      partsList.replaceChildren();
+      return;
+    }
+    const versions = new Map();
+    for (const event of events) {
+      const key = event.snapshot_id;
+      if (!versions.has(key)) versions.set(key, { uploaded_at: event.uploaded_at, events: [] });
+      versions.get(key).events.push(event);
+    }
+    const ordered = [...versions.entries()].sort(
+      (left, right) =>
+        String(right[1].uploaded_at).localeCompare(String(left[1].uploaded_at)) || right[0] - left[0],
+    );
+    const cardCount = ordered.reduce((total, [, group]) => total + buildPartCards(group.events).length, 0);
+    const latest = ordered[0];
+    const latestCards = buildPartCards(latest[1].events);
+    partsStatus.textContent = `${cardCount} 项变更`;
+    partsStatus.className = "badge parts-changed";
+    partsSummary.textContent = `最近一次：${latestCards.map((card) => PART_LABELS[card.group]).join("、")} · ${formatTime(latest[1].uploaded_at)}`;
+    partsList.hidden = false;
+    partsList.replaceChildren();
+    for (const [snapshotId, group] of ordered) {
+      const version = element("div", "parts-version");
+      const head = element("div", "parts-version-head");
+      head.append(
+        element("span", "parts-version-tag", `版本 #${snapshotId}`),
+        element("time", "", formatTime(group.uploaded_at)),
+      );
+      const cards = buildPartCards(group.events);
+      head.append(element("span", "parts-version-count", `${cards.length} 项`));
+      const body = element("div", "parts-cards");
+      for (const card of cards) body.append(partCard(card));
+      version.append(head, body);
+      partsList.append(version);
+    }
+  }
+
+  function renderHardware(data, changeIndex = new Map()) {
+    const changesFor = (...prefixes) => {
+      const list = [];
+      for (const [path, records] of changeIndex) {
+        if (prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}.`))) {
+          list.push(...records);
+        }
+      }
+      list.sort((left, right) => String(left.uploaded_at).localeCompare(String(right.uploaded_at)) || (left.snapshot_id - right.snapshot_id));
+      return list;
+    };
+    const payload = data.payload || {};
+    const hardware = payload.hardware || {};
+    const serials = payload.serials || {};
+    const snapshot = data.snapshot || {};
+    const sections = byId("hardware-sections");
+    const summary = byId("hardware-summary");
+    clear(sections);
+    clear(summary);
+
+    const os = hardware.os || {};
+    const cpu = hardware.cpu || {};
+    const board = hardware.motherboard || {};
+    const memory = hardware.memory || {};
+    const computer = hardware.computer || {};
+    const gpus = Array.isArray(hardware.gpus) ? hardware.gpus : [];
+    const disks = Array.isArray(hardware.disks) ? hardware.disks : [];
+    const displays = Array.isArray(hardware.displays) ? hardware.displays : [];
+    const networks = Array.isArray(hardware.network) ? hardware.network : [];
+    const audio = Array.isArray(hardware.audio) ? hardware.audio : [];
+    const programs = Array.isArray(hardware.installed_programs) ? hardware.installed_programs : [];
+    const hotfixes = Array.isArray(hardware.hotfixes) ? hardware.hotfixes : [];
+
+    byId("hardware-empty").hidden = true;
+    byId("hardware-source").textContent = snapshot.id
+      ? `版本 #${snapshot.id} · ${formatTime(snapshot.uploaded_at)}`
+      : "最新快照";
+    sections.hidden = false;
+    summary.hidden = false;
+
+    const chips = [
+      ["处理器", cpu.name],
+      ["内存", memory.total_bytes ? [formatBytes(memory.total_bytes), memory.channels].filter(Boolean).join(" · ") : null],
+      ["显卡", gpus.map((gpu) => gpu.name).filter(Boolean).join(" / ") || null],
+      ["存储", diskSummary(disks)],
+      ["系统", [os.name, os.build ? `(${os.build})` : null].filter(Boolean).join(" ") || null],
+      ["主机名", os.hostname],
+    ];
+    let chipCount = 0;
+    for (const [label, value] of chips) {
+      if (!value) continue;
+      const chip = element("span", "hw-chip");
+      chip.append(element("b", "", label), element("span", "", value));
+      summary.append(chip);
+      chipCount += 1;
+    }
+    summary.hidden = chipCount === 0;
+
+    sections.append(hardwareCard("系统与整机", {
+      changes: changesFor("hardware.os", "hardware.computer", "app_version"),
+      body: hardwareGrid([
+        ["主机名", os.hostname],
+        ["操作系统", os.name],
+        ["功能更新版本", os.display_version],
+        ["系统内部版本", os.build],
+        ["系统架构", os.arch],
+        ["系统安装日期", os.install_date],
+        ["整机制造商", computer.manufacturer],
+        ["整机型号", computer.model],
+        ["采集时间", hardware.collected_at],
+        ["采集耗时", Number.isFinite(Number(hardware.elapsed_ms)) ? `${hardware.elapsed_ms} ms` : null],
+        ["客户端版本", payload.app_version],
+      ]),
+    }));
+
+    if (cpu.name || cpu.vendor || (cpu.caches || []).length) {
+      const body = document.createDocumentFragment();
+      body.append(hardwareGrid([
+        ["处理器", cpu.name],
+        ["厂商", cpu.vendor],
+        ["核心 / 线程", cpu.cores || cpu.threads ? `${cpu.cores || "—"} / ${cpu.threads || "—"}` : null],
+        ["基准频率", cpu.base_mhz ? `${cpu.base_mhz} MHz` : null],
+        ["最高频率", cpu.max_mhz ? `${cpu.max_mhz} MHz` : null],
+        ["插槽", cpu.socket],
+      ]));
+      if ((cpu.caches || []).length) body.append(hardwareTags("缓存", cpu.caches.map(cacheLabel)));
+      if ((cpu.features || []).length) body.append(hardwareTags("指令集", cpu.features));
+      sections.append(hardwareCard("处理器", { badge: cpu.cores ? `${cpu.cores} 核` : undefined, changes: changesFor("hardware.cpu"), body }));
+    }
+
+    if (board.manufacturer || board.product || board.bios_version) {
+      sections.append(hardwareCard("主板与 BIOS", {
+        changes: changesFor("hardware.motherboard"),
+        body: hardwareGrid([
+          ["主板制造商", board.manufacturer],
+          ["主板型号", board.product],
+          ["BIOS 厂商", board.bios_vendor],
+          ["BIOS 版本", board.bios_version],
+          ["BIOS 日期", board.bios_date],
+        ]),
+      }));
+    }
+
+    const modules = Array.isArray(memory.modules) ? memory.modules : [];
+    if (memory.total_bytes || modules.length) {
+      const body = document.createDocumentFragment();
+      body.append(hardwareGrid([
+        ["总容量", memory.total_bytes ? formatBytes(memory.total_bytes) : null],
+        ["通道", memory.channels],
+      ]));
+      if (modules.length) {
+        body.append(hardwareTable(
+          ["插槽", "容量", "类型", "标称速率", "实际速率", "厂商", "型号"],
+          modules.map((module) => [
+            module.slot,
+            module.capacity_bytes ? formatBytes(module.capacity_bytes) : null,
+            module.kind,
+            module.rated_mts ? `${module.rated_mts} MT/s` : null,
+            module.configured_mts ? `${module.configured_mts} MT/s` : null,
+            module.manufacturer,
+            module.part_number,
+          ]),
+        ));
+      }
+      sections.append(hardwareCard("内存", { badge: memory.total_bytes ? formatBytes(memory.total_bytes) : undefined, changes: changesFor("hardware.memory"), body }));
+    }
+
+    if (gpus.length) {
+      const body = element("div", "hw-items");
+      for (const gpu of gpus) {
+        const item = element("article", "hw-item");
+        const head = element("div", "hw-item-head");
+        head.append(element("strong", "", gpu.name || "未知显卡"), element("span", "badge", gpu.vendor || "显卡"));
+        item.append(head, hardwareGrid([
+          ["显存", gpu.vram_bytes ? formatBytes(gpu.vram_bytes) : null],
+          ["驱动版本", gpu.driver_version],
+          ["驱动日期", gpu.driver_date],
+        ]));
+        body.append(item);
+      }
+      sections.append(hardwareCard("显卡", { badge: `${gpus.length} 块`, changes: changesFor("hardware.gpus"), body }));
+    }
+
+    if (disks.length) {
+      sections.append(hardwareCard("磁盘", {
+        badge: `${disks.length} 块`,
+        changes: changesFor("hardware.disks"),
+        body: hardwareTable(
+          ["型号", "容量", "介质", "接口", "健康", "盘符"],
+          disks.map((disk) => [
+            disk.model,
+            disk.size_bytes ? formatBytes(disk.size_bytes) : null,
+            disk.media,
+            disk.bus,
+            disk.health,
+            (disk.letters || []).join(" ") || null,
+          ]),
+        ),
+      }));
+    }
+
+    if (displays.length) {
+      sections.append(hardwareCard("显示器", {
+        badge: `${displays.length} 台`,
+        changes: changesFor("hardware.displays"),
+        body: hardwareTable(
+          ["显示器", "厂商", "分辨率", "刷新率", "尺寸", "主屏"],
+          displays.map((display) => [
+            display.name,
+            display.manufacturer,
+            display.width && display.height ? `${display.width} × ${display.height}` : null,
+            Number(display.refresh_hz) > 0 ? `${display.refresh_hz} Hz` : null,
+            Number(display.diagonal_inch) > 0 ? `${Number(display.diagonal_inch).toFixed(1)} 英寸` : null,
+            display.primary ? "是" : null,
+          ]),
+        ),
+      }));
+    }
+
+    if (networks.length) {
+      const body = element("div", "hw-items");
+      for (const adapter of networks) {
+        const item = element("article", "hw-item");
+        const head = element("div", "hw-item-head");
+        head.append(
+          element("strong", "", adapter.name || `网卡 ${adapter.interface_index ?? ""}`.trim()),
+          element("span", `badge${adapter.connected ? " hw-connected" : ""}`, adapter.connected ? "已连接" : "未连接"),
+        );
+        item.append(head, hardwareGrid([
+          ["连接速率", adapter.speed_mbps ? `${adapter.speed_mbps} Mbps` : null],
+          ["MAC 地址", adapter.mac_address],
+          ["IP 地址", (adapter.ip_addresses || []).join(", ") || null],
+        ]));
+        if (adapter.wifi) {
+          const wifi = adapter.wifi;
+          item.append(hardwareTags("无线", [
+            wifi.ssid ? `SSID ${wifi.ssid}` : null,
+            wifi.channel ? `信道 ${wifi.channel}` : null,
+            wifi.frequency_mhz ? `${wifi.frequency_mhz} MHz` : null,
+            Number.isFinite(Number(wifi.signal_percent)) ? `信号 ${wifi.signal_percent}%` : null,
+            wifi.rx_mbps ? `收 ${wifi.rx_mbps} Mbps` : null,
+            wifi.tx_mbps ? `发 ${wifi.tx_mbps} Mbps` : null,
+          ]));
+        }
+        body.append(item);
+      }
+      sections.append(hardwareCard("网络", { badge: `${networks.length} 个`, changes: changesFor("hardware.network"), body }));
+    }
+
+    const audioNames = audio.map((device) => device.name).filter(Boolean);
+    if (audioNames.length) {
+      sections.append(hardwareCard("音频设备", { changes: changesFor("hardware.audio"), body: hardwareTags("", audioNames) }));
+    }
+
+    if (hardware.battery) {
+      const battery = hardware.battery;
+      const wear = Number(battery.wear_percent);
+      sections.append(hardwareCard("电池", {
+        badge: Number.isFinite(wear) ? `损耗 ${wear.toFixed(1)}%` : undefined,
+        changes: changesFor("hardware.battery"),
+        body: hardwareGrid([
+          ["电池名称", battery.name],
+          ["设计容量", Number(battery.design_mwh) > 0 ? `${(battery.design_mwh / 1000).toFixed(1)} Wh` : null],
+          ["满充容量", Number(battery.full_mwh) > 0 ? `${(battery.full_mwh / 1000).toFixed(1)} Wh` : null],
+          ["损耗", Number.isFinite(wear) ? `${wear.toFixed(1)}%` : null],
+        ]),
+      }));
+    }
+
+    if (programs.length) {
+      sections.append(hardwareCard("已安装程序", {
+        badge: `${programs.length} 个`,
+        open: false,
+        changes: changesFor("hardware.installed_programs"),
+        body: hardwareTable(
+          ["名称", "版本", "发布者", "安装日期"],
+          programs.map((program) => [program.name, program.version, program.publisher, program.installed_on]),
+        ),
+      }));
+    }
+
+    if (hotfixes.length) {
+      sections.append(hardwareCard("Windows 更新", {
+        badge: `${hotfixes.length} 项`,
+        open: false,
+        changes: changesFor("hardware.hotfixes"),
+        body: hardwareTable(
+          ["补丁编号", "描述", "安装日期"],
+          hotfixes.map((hotfix) => [hotfix.id, hotfix.description, hotfix.installed_on]),
+        ),
+      }));
+    }
+
+    const serialRows = [];
+    const addSerial = (label, entry) => {
+      if (entry) serialRows.push([label, entry.name, entry.serial]);
+    };
+    addSerial("整机", serials.computer);
+    addSerial("主板", serials.motherboard);
+    addSerial("BIOS", serials.bios);
+    for (const entry of serials.disks || []) serialRows.push(["磁盘", entry.name, entry.serial]);
+    for (const entry of serials.memory || []) serialRows.push(["内存", entry.name, entry.serial]);
+    for (const entry of serials.displays || []) serialRows.push(["显示器", entry.name, entry.serial]);
+
+    const serialBody = document.createDocumentFragment();
+    serialBody.append(element("p", "hw-serial-note small", "序列号属于敏感设备数据，请仅在受信任的内网查看与传递。"));
+    if (serialRows.length) {
+      serialBody.append(hardwareTable(["部件", "名称", "序列号"], serialRows));
+    } else {
+      serialBody.append(element("p", "muted small", "未采集到序列号。"));
+    }
+    sections.append(hardwareCard("序列号", { badge: serialRows.length ? `${serialRows.length} 项` : "无", open: false, changes: changesFor("serials"), body: serialBody }));
+
+    const errors = [...(hardware.errors || []), ...(serials.errors || [])];
+    const errorBox = byId("hardware-errors");
+    clear(errorBox);
+    if (errors.length) {
+      errorBox.hidden = false;
+      errorBox.append(element("strong", "", `采集异常（${errors.length} 项）`));
+      for (const error of errors) {
+        errorBox.append(element("p", "", `${error.section || "未知项"}：${error.message || "未知错误"}`));
+      }
+    } else {
+      errorBox.hidden = true;
+    }
+
+    if (!summary.childNodes.length && !sections.querySelector(".hw-card")) {
+      setHardwareEmpty("最新快照中没有可展示的硬件字段。");
+    }
+  }
+
+  function chartPath(samples, pick) {
+    if (!samples.length) return "";
+    const values = samples.map((sample) => {
+      const value = Number(pick(sample));
+      return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+    });
+    const width = 600;
+    const height = 112;
+    const offset = 4;
+    const point = (index, value) => {
+      const x = values.length === 1 ? width / 2 : (index / (values.length - 1)) * width;
+      const y = offset + height - (value / 100) * height;
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    };
+    if (values.length === 1) {
+      const [, y] = point(0, values[0]).split(",");
+      return `M0,${y} L${width},${y}`;
+    }
+    return values.map((value, index) => `${index ? "L" : "M"}${point(index, value)}`).join(" ");
+  }
+
+  /** 仅用于仪表条展示，不参与任何业务计算。 */
+  function setMeter(id, value) {
+    const number = Number(value);
+    const percent = Number.isFinite(number) ? Math.max(0, Math.min(100, number)) : 0;
+    byId(id).style.setProperty("--value", `${percent.toFixed(1)}%`);
+  }
+
+  function clearMeter(id) {
+    byId(id).style.removeProperty("--value");
+  }
+
+  function areaPath(linePath) {
+    return linePath ? `${linePath} L600,116 L0,116 Z` : "";
+  }
+
+  function formatPercent(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? `${number.toFixed(1)}%` : "—";
+  }
+
+  function formatBytes(value) {
+    let number = Number(value);
+    if (!Number.isFinite(number) || number < 0) return "—";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let unit = 0;
+    while (number >= 1024 && unit < units.length - 1) {
+      number /= 1024;
+      unit += 1;
+    }
+    return `${number >= 100 || unit === 0 ? number.toFixed(0) : number.toFixed(1)} ${units[unit]}`;
+  }
+
+  function formatRate(value) {
+    return `${formatBytes(value)}/s`;
+  }
+
+  function formatLinkSpeed(bitsPerSecond) {
+    const value = Number(bitsPerSecond);
+    if (!Number.isFinite(value) || value <= 0) return null;
+    if (value >= 1e9) return `${(value / 1e9).toFixed(value % 1e9 ? 1 : 0)} Gbps`;
+    return `${Math.round(value / 1e6)} Mbps`;
+  }
+
+  function formatUptime(seconds) {
+    let total = Math.max(0, Math.floor(Number(seconds) || 0));
+    const days = Math.floor(total / 86400);
+    total %= 86400;
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (days) return `${days} 天 ${hours} 小时`;
+    if (hours) return `${hours} 小时 ${minutes} 分钟`;
+    return `${minutes} 分钟`;
+  }
+
+  function relativeTime(value) {
+    if (!value) return "未知";
+    const time = new Date(value).getTime();
+    if (Number.isNaN(time)) return String(value);
+    const seconds = Math.max(0, Math.round((Date.now() - time) / 1000));
+    if (seconds < 10) return "刚刚";
+    if (seconds < 60) return `${seconds} 秒前`;
+    if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+    if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+    return `${Math.floor(seconds / 86400)} 天前`;
+  }
+
+  function renderSnapshots() {
+    clear(snapshotList);
+    for (const snapshot of snapshots) {
+      const selected = selectedSnapshots.includes(snapshot.id);
+      const item = element("div", `snapshot-item${selected ? " selected" : ""}`);
+      const select = element("button", "snapshot-select");
+      select.type = "button";
+      select.dataset.snapshotId = String(snapshot.id);
+      select.setAttribute("aria-pressed", String(selected));
+      const text = element("span");
+      text.append(element("span", "snapshot-time", formatTime(snapshot.uploaded_at)), element("span", "snapshot-sub", `版本 #${snapshot.id} · 炉大师 ${snapshot.app_version} · ${snapshot.change_count} 项变更`));
+      select.append(element("span", "checkmark"), text);
+      select.addEventListener("click", () => toggleSnapshot(snapshot.id));
+      const view = element("button", "snapshot-json", "查看 JSON");
+      view.type = "button";
+      view.addEventListener("click", () => viewSnapshot(snapshot));
+      item.append(select, view);
+      snapshotList.append(item);
+    }
+    if (!snapshots.length) snapshotList.append(element("p", "muted small", "此设备还没有快照。"));
+    compareButton.disabled = selectedSnapshots.length !== 2;
+    compareButton.textContent = selectedSnapshots.length === 2 ? `比较 #${selectedSnapshots[0]} 与 #${selectedSnapshots[1]}` : "比较所选版本";
+  }
+
+  function toggleSnapshot(id) {
+    const index = selectedSnapshots.indexOf(id);
+    if (index >= 0) selectedSnapshots.splice(index, 1);
+    else {
+      if (selectedSnapshots.length === 2) selectedSnapshots.shift();
+      selectedSnapshots.push(id);
+    }
+    comparisonSection.hidden = true;
+    clear(changesList);
+    renderSnapshots();
+  }
+
+  async function compareSelected() {
+    if (selectedSnapshots.length !== 2) return;
+    compareButton.disabled = true;
+    compareButton.textContent = "正在比较…";
+    try {
+      const [from, to] = selectedSnapshots;
+      const data = await api(`/api/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+      renderComparison(data);
+    } catch (error) {
+      if (!(error instanceof AuthError)) showToast(error.message);
+    } finally {
+      compareButton.disabled = selectedSnapshots.length !== 2;
+      compareButton.textContent = selectedSnapshots.length === 2 ? `比较 #${selectedSnapshots[0]} 与 #${selectedSnapshots[1]}` : "比较所选版本";
+    }
+  }
+
+  function renderComparison(data) {
+    const changes = Array.isArray(data.changes) ? data.changes : [];
+    clear(changesList);
+    comparisonSection.hidden = false;
+    byId("change-count").textContent = `${changes.length} 项变更`;
+    byId("compare-summary").textContent = `版本 #${data.from} → #${data.to} · 已忽略采集时间与耗时`;
+    if (!changes.length) {
+      changesList.append(element("p", "muted small", "两个版本没有可比较的差异。"));
+      return;
+    }
+    const { scroll, body: rows } = changeTable();
+    for (const change of changes) rows.append(changeRow(change));
+    changesList.append(scroll);
+  }
+
+  async function viewSnapshot(snapshot) {
+    try {
+      const data = await api(`/api/snapshots/${encodeURIComponent(snapshot.id)}`);
+      currentJson = JSON.stringify(data.payload, null, 2);
+      byId("json-title").textContent = `版本 #${snapshot.id} · ${snapshot.app_version}`;
+      jsonContent.textContent = currentJson;
+      copyStatus.textContent = "";
+      if (!jsonDialog.open) jsonDialog.showModal();
+    } catch (error) {
+      if (!(error instanceof AuthError)) showToast(error.message);
+    }
+  }
+
+  async function copyJson() {
+    if (!currentJson) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(currentJson);
+      } else {
+        const textarea = element("textarea", "copy-helper");
+        textarea.value = currentJson;
+        textarea.setAttribute("readonly", "");
+        document.body.append(textarea);
+        textarea.select();
+        const copied = document.execCommand("copy");
+        textarea.remove();
+        if (!copied) throw new Error("copy failed");
+      }
+      copyStatus.textContent = "已复制到剪贴板";
+    } catch {
+      copyStatus.textContent = "复制失败，请在 JSON 中全选后手动复制";
+    }
+  }
+
+  function openDeleteDialog() {
+    if (!currentClient) return;
+    deleteTarget = currentClient;
+    byId("delete-target").textContent = `将删除 ${currentClient.hostname || "未知主机"}（${currentClient.client_id}）的全部快照与遥测记录。`;
+    if (!deleteDialog.open) deleteDialog.showModal();
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    const button = byId("confirm-delete");
+    button.disabled = true;
+    button.textContent = "正在删除…";
+    try {
+      await api(`/api/admin/clients/${encodeURIComponent(target.client_id)}`, { method: "DELETE" });
+      deleteDialog.close();
+      showToast("设备及其历史记录已删除");
+      currentClientId = null;
+      currentClient = null;
+      showEmptyDetail();
+      await loadClients(null);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = "确认删除";
+      deleteTarget = null;
+    }
+  }
+
+  function formatTime(value) {
+    if (!value) return "未知时间";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return new Intl.DateTimeFormat("zh-CN", {
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+    }).format(date);
+  }
+
+  function formatClock(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    return new Intl.DateTimeFormat("zh-CN", {
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+    }).format(date);
+  }
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const username = usernameInput.value.trim();
+    const password = passwordInput.value;
+    loginError.hidden = true;
+    if (!username) {
+      loginError.textContent = "请输入用户名";
+      loginError.hidden = false;
+      return;
+    }
+    if (!password) {
+      loginError.textContent = "请输入密码";
+      loginError.hidden = false;
+      return;
+    }
+    credentials = encodeCredentials(username, password);
+    loginButton.disabled = true;
+    loginButton.textContent = "正在验证…";
+    try {
+      const data = await api("/api/clients");
+      clients = Array.isArray(data.clients) ? data.clients : [];
+      saveCredentials(credentials);
+      showDashboard();
+      renderClients();
+      showEmptyDetail();
+      startPolling();
+    } catch (error) {
+      credentials = "";
+      if (error instanceof AuthError) {
+        loginError.textContent = "用户名或密码错误";
+        loginError.hidden = false;
+      } else {
+        showLogin(error.message);
+        showToast(error.message);
+      }
+    } finally {
+      loginButton.disabled = false;
+      loginButton.textContent = "进入控制台";
+    }
+  });
+
+  deviceSearch.addEventListener("input", () => renderClients({ resetScroll: true }));
+  deviceList.addEventListener("scroll", () => {
+    if (deviceScrollFrame) return;
+    deviceScrollFrame = requestAnimationFrame(() => {
+      deviceScrollFrame = 0;
+      renderDeviceWindow();
+    });
+  });
+  window.addEventListener("resize", () => renderDeviceWindow());
+  byId("refresh-button").addEventListener("click", () => loadClients());
+  byId("logout-button").addEventListener("click", () => logout());
+  compareButton.addEventListener("click", compareSelected);
+  deleteButton.addEventListener("click", openDeleteDialog);
+  byId("close-delete").addEventListener("click", () => deleteDialog.close());
+  byId("cancel-delete").addEventListener("click", () => deleteDialog.close());
+  byId("confirm-delete").addEventListener("click", confirmDelete);
+  deleteDialog.addEventListener("close", () => { deleteTarget = null; });
+  byId("close-json").addEventListener("click", () => jsonDialog.close());
+  byId("copy-json").addEventListener("click", copyJson);
+  jsonDialog.addEventListener("close", () => { currentJson = ""; });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !dashboardView.hidden) void refreshLive();
+  });
+  if (credentials) {
+    showDashboard();
+    loadClients(null);
+    startPolling();
+  } else {
+    usernameInput.focus();
+  }
+})();

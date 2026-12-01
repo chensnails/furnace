@@ -1,0 +1,143 @@
+//! 已安装程序与 Windows 更新。程序只读 Uninstall 注册表,不调用 Win32_Product。
+
+use super::{SectionResult, util};
+use crate::{InstalledProgram, WindowsHotfix, parse};
+use serde::Deserialize;
+use std::collections::HashSet;
+use windows::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+};
+
+const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+
+pub fn collect_installed_programs() -> SectionResult<Vec<InstalledProgram>> {
+    let mut programs = Vec::new();
+    let mut seen = HashSet::new();
+    read_registry(
+        HKEY_LOCAL_MACHINE,
+        Some(KEY_WOW64_64KEY),
+        &mut programs,
+        &mut seen,
+    );
+    read_registry(
+        HKEY_LOCAL_MACHINE,
+        Some(KEY_WOW64_32KEY),
+        &mut programs,
+        &mut seen,
+    );
+    read_registry(HKEY_CURRENT_USER, None, &mut programs, &mut seen);
+    if programs.is_empty() {
+        return Err("注册表里没有读到已安装程序".into());
+    }
+    programs.sort_by_key(|p| p.name.as_deref().unwrap_or_default().to_ascii_lowercase());
+    Ok(programs)
+}
+
+fn read_registry(
+    root: HKEY,
+    view: Option<windows::Win32::System::Registry::REG_SAM_FLAGS>,
+    programs: &mut Vec<InstalledProgram>,
+    seen: &mut HashSet<(String, String, String)>,
+) {
+    for key in util::reg_subkeys(root, UNINSTALL, view) {
+        let path = format!(r"{UNINSTALL}\{key}");
+        if util::reg_dword_at(root, &path, "SystemComponent") == Some(1) {
+            continue;
+        }
+        let program = InstalledProgram {
+            name: util::reg_string_at(root, &path, "DisplayName")
+                .and_then(|value| parse::clean_opt(Some(value))),
+            version: util::reg_string_at(root, &path, "DisplayVersion")
+                .and_then(|value| parse::clean_opt(Some(value))),
+            publisher: util::reg_string_at(root, &path, "Publisher")
+                .and_then(|value| parse::clean_opt(Some(value))),
+            installed_on: util::reg_string_at(root, &path, "InstallDate")
+                .and_then(|date| compact_date(&date)),
+        };
+        let Some(name) = program.name.clone() else {
+            continue;
+        };
+        let identity = (
+            name.to_ascii_lowercase(),
+            program
+                .version
+                .clone()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            program
+                .publisher
+                .clone()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+        );
+        if seen.insert(identity) {
+            programs.push(program);
+        }
+    }
+}
+
+fn compact_date(raw: &str) -> Option<String> {
+    let value = raw.trim();
+    if value.len() != 8 || !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year = value.get(..4)?.parse::<u32>().ok()?;
+    let month = value.get(4..6)?.parse::<u32>().ok()?;
+    let day = value.get(6..8)?.parse::<u32>().ok()?;
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    (year > 0 && day > 0 && day <= days).then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct HotfixRow {
+    hot_fix_id: Option<String>,
+    description: Option<String>,
+    installed_on: Option<String>,
+}
+
+pub fn collect_hotfixes() -> SectionResult<Vec<WindowsHotfix>> {
+    let con = util::wmi(r"ROOT\CIMV2")?;
+    let rows: Vec<HotfixRow> = util::query(
+        &con,
+        "SELECT HotFixID, Description, InstalledOn FROM Win32_QuickFixEngineering",
+    )?;
+    let mut hotfixes = rows
+        .into_iter()
+        .filter_map(|row| {
+            let id = row.hot_fix_id.as_deref().and_then(parse::clean)?;
+            Some(WindowsHotfix {
+                id: Some(id),
+                description: parse::clean_opt(row.description),
+                installed_on: row.installed_on.as_deref().and_then(parse::cim_date),
+            })
+        })
+        .collect::<Vec<_>>();
+    hotfixes.sort_by(|a, b| {
+        b.installed_on
+            .cmp(&a.installed_on)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    hotfixes.dedup_by(|a, b| a.id == b.id);
+    Ok(hotfixes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 安装日期格式正确才转换() {
+        assert_eq!(compact_date("20260229"), None);
+        assert_eq!(compact_date("20240229"), Some("2024-02-29".into()));
+        assert_eq!(compact_date("2026-11-30"), None);
+        assert_eq!(compact_date(""), None);
+    }
+}

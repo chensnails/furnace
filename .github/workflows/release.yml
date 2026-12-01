@@ -101,7 +101,7 @@ jobs:
           $version = "${{ needs.check.outputs.version }}"
           New-Item -ItemType Directory -Force out | Out-Null
           $exe = "out/furnace_${version}_x64.exe"
-          Copy-Item target/release/furnace.exe $exe
+          Copy-Item target/release/furnace-app.exe $exe
 
           # 体积目标 ≤ 20 MB,超了就在构建摘要里标出来
           $f = Get-Item $exe

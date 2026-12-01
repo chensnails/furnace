@@ -1,15 +1,17 @@
 //! 硬件配置检测。
 //!
 //! 每一项独立采集,任何一项失败只把那一项记为"未知"(字段为 `None` / 列表为空),
-//! 错误写进 [`HardwareInfo::errors`],不影响其他项。序列号类信息一律不采集。
+//! 错误写进 [`HardwareInfo::errors`],不影响其他项。序列号通过独立接口采集,不进入普通配置。
 
 mod model;
 pub mod parse;
+mod serial;
 mod text;
 #[cfg(windows)]
 mod win;
 
 pub use model::*;
+pub use serial::{DeviceSerial, SerialInfo, collect_serials};
 pub use text::to_text;
 
 /// 当前本地时间 `YYYY-MM-DD HH:MM:SS`(非 Windows 返回空串)。
