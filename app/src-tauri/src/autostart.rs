@@ -13,7 +13,7 @@ use windows::core::{BSTR, Interface};
 const TASK_NAME: &str = "炉大师-开机自启";
 const ELEVATED_FLAG: &str = "--apply-autostart";
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct AutostartStatus {
     /// 计划任务是否存在且已启用
     pub enabled: bool,
@@ -27,19 +27,6 @@ pub struct AutostartStatus {
     pub path_matches: bool,
     /// 查询失败时的说明（任务不存在不算错误）
     pub error: Option<String>,
-}
-
-impl Default for AutostartStatus {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            admin: false,
-            elevated: false,
-            path: None,
-            path_matches: false,
-            error: None,
-        }
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -437,7 +424,7 @@ fn encode_hex(bytes: &[u8]) -> String {
 }
 
 fn decode_hex(hex: &str) -> Result<Vec<u8>, ()> {
-    if hex.len() % 2 != 0 {
+    if !hex.len().is_multiple_of(2) {
         return Err(());
     }
     let bytes = hex.as_bytes();
