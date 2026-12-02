@@ -35,3 +35,8 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 tempfile = "3.23.0"
+
+[features]
+# 固化版：把 server_url/token 在编译期写进二进制，不依赖外部 furnace-upload.json。
+# 构建时需提供 FURNACE_GL_SERVER_URL 与 FURNACE_GL_TOKEN 两个环境变量。
+embedded-gl = []

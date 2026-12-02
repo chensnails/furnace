@@ -395,6 +395,8 @@ pub struct EdidInfo {
     pub diagonal_inch: Option<f32>,
     /// EDID 里的显示器序列号
     pub serial: Option<String>,
+    /// 生产日期,如 `2023 年第 12 周`;只写了年份时是 `2023 年`
+    pub manufactured: Option<String>,
 }
 
 /// 解析 EDID 基本块(前 128 字节)。头不对返回 `None`。
@@ -451,11 +453,54 @@ pub fn parse_edid(edid: &[u8]) -> Option<EdidInfo> {
 
     let raw_serial = u32::from_le_bytes([edid[12], edid[13], edid[14], edid[15]]);
     let binary_serial = (raw_serial != 0 && raw_serial != u32::MAX).then(|| raw_serial.to_string());
+
+    // 第 16 字节是周(1~54;0 是没写,0xFF 表示第 17 字节是型号年份而非生产年份),
+    // 第 17 字节是年份 - 1990
+    let year = 1990 + u32::from(edid[17]);
+    let manufactured = match edid[16] {
+        0xFF => None,
+        _ if edid[17] < 10 => None,
+        0 => Some(format!("{year} 年")),
+        w @ 1..=54 => Some(format!("{year} 年第 {w} 周")),
+        _ => None,
+    };
+
     Some(EdidInfo {
         manufacturer: letters,
         name,
         diagonal_inch,
         serial: descriptor_serial.or(binary_serial),
+        manufactured,
+    })
+}
+
+/// 解析 NVMe 健康日志(日志页 02h,512 字节)。先拿复合温度核对:
+/// 不在 0~100 °C 之间说明按错误的查询方式拿回了别的数据,返回 `None`。
+pub fn nvme_health(log: &[u8]) -> Option<crate::DiskHealth> {
+    if log.len() < 512 {
+        return None;
+    }
+    let kelvin = u16::from_le_bytes([log[1], log[2]]);
+    if !(273..=373).contains(&kelvin) {
+        return None;
+    }
+    // 计数都是 16 字节小端整数,正常远不到 u64;超了说明数据读坏了,整份不要
+    let count = |at: usize| -> Option<u64> {
+        let mut b = [0u8; 16];
+        b.copy_from_slice(&log[at..at + 16]);
+        u64::try_from(u128::from_le_bytes(b)).ok()
+    };
+    // 读写量的单位是"1000 个 512 字节"
+    const UNIT: u64 = 512_000;
+    Some(crate::DiskHealth {
+        critical_warning: log[0],
+        life_left_percent: 100u8.saturating_sub(log[5]),
+        read_bytes: count(32)?.saturating_mul(UNIT),
+        written_bytes: count(48)?.saturating_mul(UNIT),
+        power_cycles: count(112)?,
+        power_on_hours: count(128)?,
+        unsafe_shutdowns: count(144)?,
+        media_errors: count(160)?,
     })
 }
 
@@ -917,5 +962,52 @@ mod tests {
         assert_eq!(format_vram(8_335_130_624), "8 GB");
         assert_eq!(format_vram(12_557_746_176), "12 GB");
         assert_eq!(format_vram(512 * 1024 * 1024), "512 MB");
+    }
+
+    #[test]
+    fn edid_生产日期() {
+        let mut e = sample_edid();
+        // 样例年份字节是 0(1990 年):当成没写
+        assert_eq!(parse_edid(&e).unwrap().manufactured, None);
+        e[16] = 12;
+        e[17] = 33;
+        assert_eq!(
+            parse_edid(&e).unwrap().manufactured.as_deref(),
+            Some("2023 年第 12 周")
+        );
+        e[16] = 0;
+        assert_eq!(
+            parse_edid(&e).unwrap().manufactured.as_deref(),
+            Some("2023 年")
+        );
+        e[16] = 0xFF;
+        assert_eq!(parse_edid(&e).unwrap().manufactured, None);
+    }
+
+    #[test]
+    fn nvme_健康日志解析() {
+        let mut log = vec![0u8; 512];
+        log[1] = 0x2F;
+        log[2] = 0x01; // 小端 u16 = 303 K ≈ 30 °C,通过复合温度核对
+        log[5] = 7; // 寿命用掉 7%,剩 93%
+        log[48..64].copy_from_slice(&2u128.to_le_bytes()); // 写入量
+        log[112..128].copy_from_slice(&20u128.to_le_bytes()); // 通电次数
+        log[128..144].copy_from_slice(&1234u128.to_le_bytes()); // 通电时间
+        log[144..160].copy_from_slice(&3u128.to_le_bytes()); // 异常断电
+        let h = nvme_health(&log).expect("应解析成功");
+        assert_eq!(h.life_left_percent, 93);
+        assert_eq!(h.written_bytes, 2 * 512_000);
+        assert_eq!(h.power_cycles, 20);
+        assert_eq!(h.power_on_hours, 1234);
+        assert_eq!(h.unsafe_shutdowns, 3);
+        // 复合温度不对说明按错误的查询方式拿回了别的数据
+        log[1] = 0;
+        log[2] = 0;
+        assert_eq!(nvme_health(&log), None);
+        // 计数溢出整份不要
+        log[1] = 0x2F;
+        log[2] = 0x01;
+        log[48..64].copy_from_slice(&[0xFF; 16]);
+        assert_eq!(nvme_health(&log), None);
     }
 }

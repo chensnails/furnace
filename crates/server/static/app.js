@@ -583,6 +583,10 @@
     product: "型号", bios_vendor: "BIOS 厂商", bios_version: "BIOS 版本", bios_date: "BIOS 日期",
     display_version: "功能更新版本", build: "系统内部版本", arch: "系统架构", install_date: "系统安装日期",
     channels: "通道", design_mwh: "设计容量", full_mwh: "满充容量", wear_percent: "损耗",
+    partitions: "分区空间", health_detail: "硬盘健康", letter: "盘符", free_bytes: "剩余空间",
+    power_on_hours: "通电时间", power_cycles: "通电次数", written_bytes: "累计写入", read_bytes: "累计读取",
+    life_left_percent: "剩余寿命", unsafe_shutdowns: "异常断电", media_errors: "数据错误",
+    critical_warning: "严重警告", manufactured: "生产日期",
   };
   const SECTION_LABELS = {
     os: "系统", computer: "整机", cpu: "处理器", motherboard: "主板", memory: "内存",
@@ -772,11 +776,46 @@
     return `L${cache.level}${kind} ${size}${count}`;
   }
 
+  // 各分区合计的(已用, 总)字节数;有分区空间数据时才显示
+  function diskUsage(disk) {
+    const parts = Array.isArray(disk?.partitions) ? disk.partitions : [];
+    if (!parts.length) return null;
+    let total = 0;
+    let free = 0;
+    for (const part of parts) {
+      total += Number(part.total_bytes) || 0;
+      free += Number(part.free_bytes) || 0;
+    }
+    if (total <= 0) return null;
+    const used = Math.max(0, total - free);
+    return { used, total, percent: Math.round((used / total) * 100) };
+  }
+
   function diskSummary(disks) {
     const list = Array.isArray(disks) ? disks.filter((disk) => disk && Number(disk.size_bytes) > 0) : [];
     if (!list.length) return null;
     const total = list.reduce((sum, disk) => sum + Number(disk.size_bytes), 0);
-    return `${formatBytes(total)} · ${list.length} 块`;
+    const usages = list.map(diskUsage).filter(Boolean);
+    if (!usages.length) return `${formatBytes(total)} · ${list.length} 块`;
+    const used = usages.reduce((sum, usage) => sum + usage.used, 0);
+    const capacity = usages.reduce((sum, usage) => sum + usage.total, 0);
+    if (capacity <= 0) return `${formatBytes(total)} · ${list.length} 块`;
+    return `${formatBytes(total)} · 已用 ${formatBytes(used)}/${formatBytes(capacity)} (${Math.round(used / capacity * 100)}%) · ${list.length} 块`;
+  }
+
+  function healthMetric(label, value, tone, extra) {
+    const box = element("div", `hw-health-metric${tone ? ` ${tone}` : ""}`);
+    box.append(element("span", "", label), element("strong", "", value === null || value === undefined ? "—" : String(value)));
+    if (extra) box.append(extra);
+    return box;
+  }
+
+  function healthBar(percent) {
+    const bar = element("div", "hw-life-bar");
+    const fill = element("i", "");
+    fill.style.width = `${Math.max(0, Math.min(100, Number(percent) || 0))}%`;
+    bar.append(fill);
+    return bar;
   }
 
   function setHardwareEmpty(message) {
@@ -1120,20 +1159,58 @@
     }
 
     if (disks.length) {
-      sections.append(hardwareCard("磁盘", {
-        badge: `${disks.length} 块`,
-        changes: changesFor("hardware.disks"),
-        body: hardwareTable(
-          ["型号", "容量", "介质", "接口", "健康", "盘符"],
-          disks.map((disk) => [
+      const body = document.createDocumentFragment();
+      body.append(hardwareTable(
+        ["型号", "容量", "已用空间", "介质", "接口", "健康", "盘符"],
+        disks.map((disk) => {
+          const usage = diskUsage(disk);
+          return [
             disk.model,
             disk.size_bytes ? formatBytes(disk.size_bytes) : null,
+            usage ? `${formatBytes(usage.used)} / ${formatBytes(usage.total)} · ${usage.percent}%` : null,
             disk.media,
             disk.bus,
             disk.health,
             (disk.letters || []).join(" ") || null,
-          ]),
-        ),
+          ];
+        }),
+      ));
+      // NVMe 健康数据单独成块:二手验机最关心这几项,做成横向指标条便于扫读
+      const healthDisks = disks.filter((disk) => disk.health_detail && typeof disk.health_detail === "object");
+      if (healthDisks.length) {
+        const healthList = element("div", "hw-health-list");
+        for (const disk of healthDisks) {
+          const h = disk.health_detail;
+          const item = element("article", "hw-health");
+          const head = element("div", "hw-health-head");
+          head.append(element("strong", "", disk.model || "NVMe 硬盘"), element("span", "badge", "NVMe 健康"));
+          const grid = element("div", "hw-health-grid");
+          const life = Number(h.life_left_percent);
+          const lifeKnown = h.life_left_percent !== undefined && Number.isFinite(life);
+          grid.append(healthMetric(
+            "剩余寿命",
+            lifeKnown ? `${life}%` : null,
+            lifeKnown && life < 20 ? "warn" : "",
+            lifeKnown ? healthBar(life) : null,
+          ));
+          grid.append(healthMetric("通电时间", h.power_on_hours !== undefined ? `${Number(h.power_on_hours) || 0} 小时` : null));
+          grid.append(healthMetric("通电次数", h.power_cycles !== undefined ? `${Number(h.power_cycles) || 0} 次` : null));
+          grid.append(healthMetric("累计写入", h.written_bytes !== undefined ? formatBytes(h.written_bytes) : null));
+          const unsafe = Number(h.unsafe_shutdowns) || 0;
+          grid.append(healthMetric("异常断电", h.unsafe_shutdowns !== undefined ? `${unsafe} 次` : null, unsafe > 0 ? "warn" : ""));
+          const errors = Number(h.media_errors) || 0;
+          if (errors > 0) grid.append(healthMetric("数据错误", `${errors} 次`, "warn"));
+          const critical = Number(h.critical_warning) || 0;
+          if (critical > 0) grid.append(healthMetric("严重警告", String(critical), "warn"));
+          item.append(head, grid);
+          healthList.append(item);
+        }
+        body.append(healthList);
+      }
+      sections.append(hardwareCard("磁盘", {
+        badge: `${disks.length} 块`,
+        changes: changesFor("hardware.disks"),
+        body,
       }));
     }
 
@@ -1142,10 +1219,11 @@
         badge: `${displays.length} 台`,
         changes: changesFor("hardware.displays"),
         body: hardwareTable(
-          ["显示器", "厂商", "分辨率", "刷新率", "尺寸", "主屏"],
+          ["显示器", "厂商", "生产日期", "分辨率", "刷新率", "尺寸", "主屏"],
           displays.map((display) => [
             display.name,
             display.manufacturer,
+            display.manufactured,
             display.width && display.height ? `${display.width} × ${display.height}` : null,
             Number(display.refresh_hz) > 0 ? `${display.refresh_hz} Hz` : null,
             Number(display.diagonal_inch) > 0 ? `${Number(display.diagonal_inch).toFixed(1)} 英寸` : null,

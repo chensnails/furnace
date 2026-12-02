@@ -293,6 +293,17 @@ input:focus { border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255,122,47,
 .hw-item-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; font-size: 12.5px; }
 .hw-item .hw-grid { margin-top: 0; }
 .hw-serial-note { margin: 0 0 10px; padding: 9px 11px; border: 1px solid rgba(255,180,92,.3); border-radius: var(--r-sm); background: rgba(255,180,92,.05); color: var(--amber); line-height: 1.55; }
+.hw-health-list { display: grid; gap: 10px; margin-top: 12px; }
+.hw-health { padding: 12px 13px; border: 1px solid rgba(255,122,47,.18); border-radius: var(--r-md); background: linear-gradient(120deg, rgba(255,122,47,.045), var(--inset) 60%); }
+.hw-health-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; font-size: 12px; }
+.hw-health-head .badge { border-color: rgba(255,122,47,.32); color: var(--ember-soft); }
+.hw-health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; }
+.hw-health-metric { min-width: 0; padding: 9px 10px; border: 1px solid var(--line-soft); border-radius: var(--r-sm); background: var(--surface-1); }
+.hw-health-metric > span { display: block; color: var(--muted); font-size: 10px; }
+.hw-health-metric > strong { display: block; margin-top: 4px; color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hw-health-metric.warn > strong { color: var(--amber); }
+.hw-life-bar { height: 4px; margin-top: 7px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.hw-life-bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--ember), var(--mint)); }
 .hw-errors { margin-top: 14px; padding: 11px 13px; border: 1px solid rgba(229,115,95,.3); border-radius: var(--r-sm); background: rgba(229,115,95,.05); color: #e2b0a4; font-size: 11.5px; line-height: 1.6; }
 .hw-errors strong { display: block; margin-bottom: 4px; color: var(--red); }
 .hw-errors p { margin: 2px 0; }
@@ -303,6 +314,8 @@ input:focus { border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255,122,47,
 .hw-card-body > .hw-table-wrap:first-child { margin-top: 0; }
 .hw-table-wrap + .hw-table-wrap { margin-top: 10px; }
 .hw-table, .chg-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+/* 窄屏下宁可在卡片内横向滚动,也不把多列表格压成竖排文字 */
+.hw-table { min-width: 680px; }
 .hw-table th, .chg-table thead th { position: sticky; top: 0; z-index: 1; padding: 10px 12px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 10.5px; font-weight: 650; letter-spacing: .05em; text-align: left; white-space: nowrap; }
 .hw-table td { padding: 9px 12px; border-bottom: 1px solid var(--line-soft); color: var(--ink-soft); vertical-align: top; overflow-wrap: anywhere; }
 .hw-table tr:last-child td { border-bottom: 0; }

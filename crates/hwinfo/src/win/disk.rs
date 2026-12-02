@@ -1,9 +1,11 @@
 //! 硬盘:`ROOT\Microsoft\Windows\Storage` 的 `MSFT_PhysicalDisk`,再用 `MSFT_Partition`
 //! 查出每块盘上有哪些盘符。不取序列号。
 
-use super::{SectionResult, util};
-use crate::{Disk, parse};
+use super::device::Device;
+use super::{SectionResult, nvme, util};
+use crate::{Disk, PartitionSpace, parse};
 use serde::Deserialize;
+use std::path::Path;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -48,13 +50,32 @@ pub fn collect() -> SectionResult<Vec<Disk>> {
                 .map(|c| format!("{}:", c.to_ascii_uppercase()))
                 .collect();
             letters.sort();
+            let media = parse::disk_media(r.media_type, r.bus_type);
+            // 健康日志只问固态盘:机械盘在休眠时被问会先转起来,拖慢整个硬盘采集,
+            // 而且每次打开程序都把盘吵醒。SATA 盘的 SMART 要管理员权限,这里读不到。
+            let device = number
+                .filter(|_| media == Some("SSD"))
+                .and_then(Device::physical_drive);
+            let partitions = letters
+                .iter()
+                .filter_map(|l| {
+                    let (free, total) = util::disk_space(Path::new(&format!("{l}\\")))?;
+                    Some(PartitionSpace {
+                        letter: l.clone(),
+                        total_bytes: total,
+                        free_bytes: free,
+                    })
+                })
+                .collect();
             let disk = Disk {
                 model: parse::clean_opt(r.friendly_name).or_else(|| parse::clean_opt(r.model)),
                 size_bytes: r.size.filter(|&s| s > 0),
-                media: parse::disk_media(r.media_type, r.bus_type).map(Into::into),
+                media: media.map(Into::into),
                 bus: parse::disk_bus(r.bus_type).map(Into::into),
                 health: parse::disk_health(r.health_status).map(Into::into),
                 letters,
+                partitions,
+                health_detail: device.as_ref().and_then(nvme::health),
             };
             (number, disk)
         })

@@ -67,14 +67,36 @@ pub fn data_dir() -> Result<PathBuf, String> {
 
 /// 配置查找顺序：程序同目录优先，其次用户数据目录；`agent.json` 为旧名兼容。
 pub fn config_path() -> Result<PathBuf, String> {
-    for candidate in config_candidates()? {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
+    #[cfg(feature = "embedded-gl")]
+    {
+        // 固化版没有外部配置文件，给状态展示用一个固定的说明性路径
+        return Ok(PathBuf::from("<内置配置>"));
     }
-    Ok(data_dir()?.join(CONFIG_FILE))
+    #[cfg(not(feature = "embedded-gl"))]
+    {
+        for candidate in config_candidates()? {
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+        Ok(data_dir()?.join(CONFIG_FILE))
+    }
 }
 
+/// 固化版在编译期把配置写进二进制；其余版本从外部 json 读取。
+#[cfg(feature = "embedded-gl")]
+pub fn load_settings() -> Result<AgentSettings, String> {
+    let settings = AgentSettings {
+        server_url: env!("FURNACE_GL_SERVER_URL").to_string(),
+        token: env!("FURNACE_GL_TOKEN").to_string(),
+        telemetry_interval_seconds: default_telemetry(),
+        inventory_interval_seconds: default_inventory(),
+    };
+    settings.validate().map_err(|error| format!("内置配置无效：{error}"))?;
+    Ok(settings)
+}
+
+#[cfg(not(feature = "embedded-gl"))]
 fn config_candidates() -> Result<Vec<PathBuf>, String> {
     let data_dir = data_dir()?;
     let mut paths = Vec::new();
@@ -89,6 +111,7 @@ fn config_candidates() -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+#[cfg(not(feature = "embedded-gl"))]
 pub fn load_settings() -> Result<AgentSettings, String> {
     let path = config_path()?;
     let raw = std::fs::read_to_string(&path)

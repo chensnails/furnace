@@ -92,6 +92,7 @@ fn read_attached() -> Vec<DisplayReading> {
                     .filter(|&v| v > 1),
                 diagonal_inch: edid.as_ref().and_then(|e| e.diagonal_inch),
                 primary: adapter.StateFlags.contains(DISPLAY_DEVICE_PRIMARY_DEVICE),
+                manufactured: edid.as_ref().and_then(|e| e.manufactured.clone()),
             },
             serial,
         });
