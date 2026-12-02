@@ -44,7 +44,9 @@ pub fn status(_app: &AppHandle) -> UploadStatus {
             message: "已配置收集端，打开程序自动上传".into(),
             config_path: Some(settings.config_path.to_string_lossy().into_owned()),
             server_url: Some(settings.settings.server_url),
-            client_id: Some(furnace_agent::runtime::client_id(&settings.data_dir).unwrap_or_default()),
+            client_id: Some(
+                furnace_agent::runtime::client_id(&settings.data_dir).unwrap_or_default(),
+            ),
             last_upload_at: None,
             snapshot_id: None,
             change_count: None,

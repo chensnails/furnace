@@ -2,7 +2,7 @@
 //! 查出每块盘上有哪些盘符。不取序列号。
 
 use super::device::Device;
-use super::{SectionResult, nvme, util};
+use super::{SectionResult, ata, nvme, util};
 use crate::{Disk, PartitionSpace, parse};
 use serde::Deserialize;
 use std::path::Path;
@@ -51,11 +51,19 @@ pub fn collect() -> SectionResult<Vec<Disk>> {
                 .collect();
             letters.sort();
             let media = parse::disk_media(r.media_type, r.bus_type);
-            // 健康日志只问固态盘:机械盘在休眠时被问会先转起来,拖慢整个硬盘采集,
-            // 而且每次打开程序都把盘吵醒。SATA 盘的 SMART 要管理员权限,这里读不到。
-            let device = number
-                .filter(|_| media == Some("SSD"))
-                .and_then(Device::physical_drive);
+            let bus = parse::disk_bus(r.bus_type);
+            // NVMe 日志页不需要额外权限;SATA SSD 和机械盘的 SMART 需要管理员权限。
+            // ATA 直通带 DRDY_REQUIRED + 2 秒超时,休眠盘直接跳过,不会被查询唤醒。
+            let health_detail = number.and_then(|n| match bus {
+                Some("NVMe") => Device::physical_drive(n).and_then(|dev| nvme::health(&dev)),
+                Some("SATA") | Some("ATA") | Some("RAID")
+                    if media == Some("SSD") || media == Some("HDD") =>
+                {
+                    Device::physical_drive_rw(n)
+                        .and_then(|dev| ata::health(&dev, media == Some("SSD")))
+                }
+                _ => None,
+            });
             let partitions = letters
                 .iter()
                 .filter_map(|l| {
@@ -71,11 +79,11 @@ pub fn collect() -> SectionResult<Vec<Disk>> {
                 model: parse::clean_opt(r.friendly_name).or_else(|| parse::clean_opt(r.model)),
                 size_bytes: r.size.filter(|&s| s > 0),
                 media: media.map(Into::into),
-                bus: parse::disk_bus(r.bus_type).map(Into::into),
+                bus: bus.map(Into::into),
                 health: parse::disk_health(r.health_status).map(Into::into),
                 letters,
                 partitions,
-                health_detail: device.as_ref().and_then(nvme::health),
+                health_detail,
             };
             (number, disk)
         })

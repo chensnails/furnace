@@ -67,16 +67,21 @@ export interface PartitionSpace {
   free_bytes: number;
 }
 
-/** NVMe 健康日志(日志页 02h) */
+/** 硬盘健康数据:NVMe 日志页 / SATA SMART 属性;读不到的项为 null */
 export interface DiskHealth {
-  power_on_hours: number;
-  power_cycles: number;
-  written_bytes: number;
-  read_bytes: number;
-  life_left_percent: number;
-  unsafe_shutdowns: number;
-  media_errors: number;
-  critical_warning: number;
+  source?: string | null;
+  power_on_hours?: number | null;
+  power_cycles?: number | null;
+  written_bytes?: number | null;
+  read_bytes?: number | null;
+  life_left_percent?: number | null;
+  unsafe_shutdowns?: number | null;
+  media_errors?: number | null;
+  critical_warning?: number | null;
+  reallocated_sectors?: number | null;
+  pending_sectors?: number | null;
+  uncorrectable_sectors?: number | null;
+  temperature_celsius?: number | null;
 }
 
 export interface Disk {
@@ -92,7 +97,7 @@ export interface Disk {
   letters: string[];
   /** 各分区已用/总空间;旧快照可能没有该字段 */
   partitions?: PartitionSpace[];
-  /** 目前只有 NVMe 盘读得到;旧快照可能没有该字段 */
+  /** NVMe 直接可读;SATA 需管理员权限;旧快照可能没有该字段 */
   health_detail?: DiskHealth | null;
 }
 

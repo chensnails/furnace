@@ -163,8 +163,7 @@ pub fn serials_fingerprint(payload: &UploadPayload) -> Value {
 /// 规范化序列号用于比较与展示：保留带序列号的部件名称，
 /// 去掉采集时间/耗时/错误和无序列号的占位项，并排序数组。
 pub fn normalize_serials(payload: &UploadPayload) -> Value {
-    let mut value =
-        serde_json::to_value(&payload.serials).expect("序列号信息必须可序列化");
+    let mut value = serde_json::to_value(&payload.serials).expect("序列号信息必须可序列化");
     // 先清洗再过滤：老客户端采到的 USB 序列号尾部可能带不可见控制字符，
     // 不清掉既会显示成方框，也会和新采集的干净序列号误判为不同。
     sanitize_strings(&mut value);
@@ -486,10 +485,8 @@ mod tests {
                     && change.path.starts_with("serials.disks."))
         );
         assert!(
-            changes
-                .iter()
-                .any(|change| change.kind == ChangeKind::Added
-                    && change.path.starts_with("serials.disks."))
+            changes.iter().any(|change| change.kind == ChangeKind::Added
+                && change.path.starts_with("serials.disks."))
         );
     }
 

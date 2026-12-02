@@ -654,7 +654,9 @@
     partitions: "分区空间", health_detail: "硬盘健康", letter: "盘符", free_bytes: "剩余空间",
     power_on_hours: "通电时间", power_cycles: "通电次数", written_bytes: "累计写入", read_bytes: "累计读取",
     life_left_percent: "剩余寿命", unsafe_shutdowns: "异常断电", media_errors: "数据错误",
-    critical_warning: "严重警告", manufactured: "生产日期",
+    critical_warning: "严重警告", manufactured: "生产日期", source: "健康来源",
+    reallocated_sectors: "重映射扇区", pending_sectors: "待映射扇区",
+    uncorrectable_sectors: "无法校正扇区", temperature_celsius: "当前温度",
   };
   const SECTION_LABELS = {
     os: "系统", computer: "整机", cpu: "处理器", motherboard: "主板", memory: "内存",
@@ -1270,34 +1272,48 @@
           partitionRows,
         ));
       }
-      // NVMe 健康数据单独成块:二手验机最关心这几项,做成横向指标条便于扫读
+      // 硬盘健康(NVMe 日志 / SATA SMART):只展示真正读到的字段,未知不显示 0
       const healthDisks = disks.filter((disk) => disk.health_detail && typeof disk.health_detail === "object");
       if (healthDisks.length) {
         const healthList = element("div", "hw-health-list");
+        const known = (value) => {
+          if (value === undefined || value === null) return null;
+          const number = Number(value);
+          return Number.isFinite(number) ? number : null;
+        };
         for (const disk of healthDisks) {
           const h = disk.health_detail;
           const item = element("article", "hw-health");
           const head = element("div", "hw-health-head");
-          head.append(element("strong", "", disk.model || "NVMe 硬盘"), element("span", "badge", "NVMe 健康"));
+          head.append(element("strong", "", disk.model || "硬盘"), element("span", "badge", `${h.source || "硬盘"} 健康`));
           const grid = element("div", "hw-health-grid");
-          const life = Number(h.life_left_percent);
-          const lifeKnown = h.life_left_percent !== undefined && Number.isFinite(life);
-          grid.append(healthMetric(
-            "剩余寿命",
-            lifeKnown ? `${life}%` : null,
-            lifeKnown && life < 20 ? "warn" : "",
-            lifeKnown ? healthBar(life) : null,
-          ));
-          grid.append(healthMetric("通电时间", h.power_on_hours !== undefined ? `${Number(h.power_on_hours) || 0} 小时` : null));
-          grid.append(healthMetric("通电次数", h.power_cycles !== undefined ? `${Number(h.power_cycles) || 0} 次` : null));
-          grid.append(healthMetric("累计写入", h.written_bytes !== undefined ? formatDecimalBytes(h.written_bytes) : null));
-          grid.append(healthMetric("累计读取", h.read_bytes !== undefined ? formatDecimalBytes(h.read_bytes) : null));
-          const unsafe = Number(h.unsafe_shutdowns) || 0;
-          grid.append(healthMetric("异常断电", h.unsafe_shutdowns !== undefined ? `${unsafe} 次` : null, unsafe > 0 ? "warn" : ""));
-          const errors = Number(h.media_errors) || 0;
-          grid.append(healthMetric("数据错误", h.media_errors !== undefined ? `${errors} 次` : null, errors > 0 ? "warn" : ""));
-          const critical = Number(h.critical_warning) || 0;
-          grid.append(healthMetric("严重警告", h.critical_warning !== undefined ? String(critical) : null, critical > 0 ? "warn" : ""));
+          const life = known(h.life_left_percent);
+          if (life !== null) grid.append(healthMetric("剩余寿命", `${life}%`, life < 20 ? "warn" : "", healthBar(life)));
+          const hours = known(h.power_on_hours);
+          if (hours !== null) grid.append(healthMetric("通电时间", `${hours} 小时`));
+          const cycles = known(h.power_cycles);
+          if (cycles !== null) grid.append(healthMetric("通电次数", `${cycles} 次`));
+          const written = known(h.written_bytes);
+          if (written !== null) grid.append(healthMetric("累计写入", formatDecimalBytes(written)));
+          const read = known(h.read_bytes);
+          if (read !== null) grid.append(healthMetric("累计读取", formatDecimalBytes(read)));
+          const unsafe = known(h.unsafe_shutdowns);
+          if (unsafe !== null) grid.append(healthMetric("异常断电", `${unsafe} 次`, unsafe > 0 ? "warn" : ""));
+          const errors = known(h.media_errors);
+          if (errors !== null) grid.append(healthMetric("数据错误", `${errors} 次`, errors > 0 ? "warn" : ""));
+          const critical = known(h.critical_warning);
+          if (critical !== null) grid.append(healthMetric("严重警告", String(critical), critical > 0 ? "warn" : ""));
+          for (const [label, field] of [
+            ["重映射扇区", "reallocated_sectors"],
+            ["待映射扇区", "pending_sectors"],
+            ["无法校正扇区", "uncorrectable_sectors"],
+          ]) {
+            const count = known(h[field]);
+            if (count !== null) grid.append(healthMetric(label, `${count} 个`, count > 0 ? "warn" : ""));
+          }
+          const temperature = known(h.temperature_celsius);
+          if (temperature !== null) grid.append(healthMetric("当前温度", `${temperature} °C`, temperature >= 50 ? "warn" : ""));
+          if (!grid.childElementCount) grid.append(healthMetric("健康来源", h.source || "未知"));
           item.append(head, grid);
           healthList.append(item);
         }

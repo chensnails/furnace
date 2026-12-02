@@ -227,7 +227,10 @@ fn validate_admin_user(user: &str) -> Result<(), String> {
     if user.is_empty() || user.chars().count() > 64 {
         return Err("admin_user 长度必须为 1–64 个字符".into());
     }
-    if user.chars().any(|character| character.is_whitespace() || character == ':') {
+    if user
+        .chars()
+        .any(|character| character.is_whitespace() || character == ':')
+    {
         return Err("admin_user 不能包含空白字符或冒号".into());
     }
     Ok(())
@@ -235,7 +238,9 @@ fn validate_admin_user(user: &str) -> Result<(), String> {
 
 fn validate_password(password: &str) -> Result<(), String> {
     if password.chars().count() < MIN_PASSWORD_CHARS {
-        return Err(format!("admin_password 至少需要 {MIN_PASSWORD_CHARS} 个字符"));
+        return Err(format!(
+            "admin_password 至少需要 {MIN_PASSWORD_CHARS} 个字符"
+        ));
     }
     Ok(())
 }
@@ -342,7 +347,10 @@ mod tests {
         assert_eq!(saved.token.len(), 64);
         assert_ne!(saved.token, loaded.config.token);
         assert!(saved.admin_password.is_some());
-        assert_ne!(saved.admin_password.as_deref(), Some(loaded.config.token.as_str()));
+        assert_ne!(
+            saved.admin_password.as_deref(),
+            Some(loaded.config.token.as_str())
+        );
         assert!(validate(&saved).is_ok());
     }
 

@@ -3,8 +3,8 @@
 
 mod commands;
 mod history;
-mod upload;
 mod update;
+mod upload;
 mod webview2;
 
 fn main() {

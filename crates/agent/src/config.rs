@@ -29,8 +29,8 @@ impl AgentSettings {
         if url != self.server_url || url.chars().any(char::is_whitespace) {
             return Err("server_url 不能包含空白字符".into());
         }
-        let parsed =
-            reqwest::Url::parse(url).map_err(|error| format!("server_url 不是有效 URL：{error}"))?;
+        let parsed = reqwest::Url::parse(url)
+            .map_err(|error| format!("server_url 不是有效 URL：{error}"))?;
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err("server_url 只支持 http:// 或 https://".into());
         }
@@ -45,8 +45,14 @@ impl AgentSettings {
             return Err("token 不能包含空白字符".into());
         }
         for (name, value) in [
-            ("telemetry_interval_seconds", self.telemetry_interval_seconds),
-            ("inventory_interval_seconds", self.inventory_interval_seconds),
+            (
+                "telemetry_interval_seconds",
+                self.telemetry_interval_seconds,
+            ),
+            (
+                "inventory_interval_seconds",
+                self.inventory_interval_seconds,
+            ),
         ] {
             if !(10..=7 * 24 * 60 * 60).contains(&value) {
                 return Err(format!("{name} 必须在 10 秒到 7 天之间"));
@@ -92,7 +98,9 @@ pub fn load_settings() -> Result<AgentSettings, String> {
         telemetry_interval_seconds: default_telemetry(),
         inventory_interval_seconds: default_inventory(),
     };
-    settings.validate().map_err(|error| format!("内置配置无效：{error}"))?;
+    settings
+        .validate()
+        .map_err(|error| format!("内置配置无效：{error}"))?;
     Ok(settings)
 }
 
@@ -148,9 +156,10 @@ mod tests {
 
     #[test]
     fn 缺少可选项时使用默认间隔() {
-        let parsed: AgentSettings =
-            serde_json::from_str(r#"{"server_url":"http://127.0.0.1:8787","token":"1234567890abcdef"}"#)
-                .unwrap();
+        let parsed: AgentSettings = serde_json::from_str(
+            r#"{"server_url":"http://127.0.0.1:8787","token":"1234567890abcdef"}"#,
+        )
+        .unwrap();
         parsed.validate().unwrap();
         assert_eq!(parsed.telemetry_interval_seconds, 30);
         assert_eq!(parsed.inventory_interval_seconds, 21_600);

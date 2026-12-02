@@ -3,7 +3,7 @@
 //! 读 NVMe 序列号和健康日志都用它,一块盘查几样只开一次。
 
 use std::ffi::c_void;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
@@ -33,6 +33,23 @@ impl Device {
     /// 第 `number` 块物理硬盘,和 `MSFT_PhysicalDisk.DeviceId` 是同一个编号
     pub fn physical_drive(number: u32) -> Option<Self> {
         Self::open(&format!(r"\\.\PhysicalDrive{number}"))
+    }
+
+    /// 以读写权限打开物理盘:SATA 的 ATA 直通要求管理员权限,打不开就跳过健康查询。
+    pub fn physical_drive_rw(number: u32) -> Option<Self> {
+        unsafe {
+            CreateFileW(
+                &HSTRING::from(format!(r"\\.\PhysicalDrive{number}")),
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                None,
+            )
+        }
+        .ok()
+        .map(Self)
     }
 
     /// 发一个 IOCTL,返回写回了多少字节;失败返回 `None`。

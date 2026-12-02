@@ -66,7 +66,9 @@ fn version_newer(latest: &str, current: &str) -> bool {
 }
 
 fn client_asset(asset: &GitHubAsset) -> bool {
-    asset.name.starts_with("furnace_") && asset.name.ends_with(".exe") && !asset.name.contains("-gl")
+    asset.name.starts_with("furnace_")
+        && asset.name.ends_with(".exe")
+        && !asset.name.contains("-gl")
 }
 
 async fn latest_release() -> Result<GitHubRelease, String> {
@@ -100,10 +102,18 @@ fn pick_client_asset(release: &GitHubRelease) -> Result<&GitHubAsset, String> {
 fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
-async fn expected_sha256(client: &reqwest::Client, release: &GitHubRelease, asset: &str) -> Result<String, String> {
+async fn expected_sha256(
+    client: &reqwest::Client,
+    release: &GitHubRelease,
+    asset: &str,
+) -> Result<String, String> {
     let sums = release
         .assets
         .iter()

@@ -99,7 +99,11 @@ async fn latest_release(http: &reqwest::Client) -> Result<GitHubRelease, ApiErro
         .map_err(|e| ApiError::bad_request(format!("解析 GitHub 发布信息失败：{e}")))
 }
 
-async fn expected_sha256(http: &reqwest::Client, release: &GitHubRelease, asset: &str) -> Result<String, ApiError> {
+async fn expected_sha256(
+    http: &reqwest::Client,
+    release: &GitHubRelease,
+    asset: &str,
+) -> Result<String, ApiError> {
     let sums = release
         .assets
         .iter()
@@ -129,7 +133,11 @@ async fn expected_sha256(http: &reqwest::Client, release: &GitHubRelease, asset:
 fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
-    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub async fn check() -> Result<Json<ServerUpdateInfo>, ApiError> {
@@ -175,7 +183,9 @@ pub async fn install() -> Result<Json<InstallResult>, ApiError> {
         return Err(ApiError::bad_request("安装包校验失败，已取消更新"));
     }
     if !bytes.starts_with(&[0x7f, b'E', b'L', b'F']) {
-        return Err(ApiError::bad_request("安装包不是 Linux 可执行文件，已取消更新"));
+        return Err(ApiError::bad_request(
+            "安装包不是 Linux 可执行文件，已取消更新",
+        ));
     }
 
     let next = dir.join("furnace-server.next");

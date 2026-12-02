@@ -166,7 +166,7 @@ pub struct Disk {
     /// 各分区的已用/总空间(与 `letters` 一一对应,读不到的分区不列)
     #[serde(default)]
     pub partitions: Vec<PartitionSpace>,
-    /// 硬盘自己记的健康数据;目前只有 NVMe 盘读得到(SATA 需管理员权限,不支持)
+    /// 硬盘自己记的健康数据:NVMe 无需额外权限;SATA SSD / 机械盘需要管理员权限
     #[serde(default)]
     pub health_detail: Option<DiskHealth>,
 }
@@ -191,25 +191,49 @@ pub struct PartitionSpace {
     pub free_bytes: u64,
 }
 
-/// NVMe 健康日志(日志页 02h)。`written_bytes` / `read_bytes` 单位字节。
+/// 硬盘自己的健康数据:NVMe 来自日志页 02h,SATA SSD / HDD 来自 SMART 属性。
+/// 读不到的项一律 `None`,界面显示"—",不能当成 0。`written_bytes` / `read_bytes` 单位字节。
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct DiskHealth {
+    /// 数据来源:`NVMe` / `SATA SSD` / `HDD`
+    #[serde(default)]
+    pub source: Option<String>,
     /// 通电时间(小时)
-    pub power_on_hours: u64,
+    #[serde(default)]
+    pub power_on_hours: Option<u64>,
     /// 通电次数
-    pub power_cycles: u64,
-    /// 累计写入(字节)
-    pub written_bytes: u64,
-    /// 累计读取(字节)
-    pub read_bytes: u64,
-    /// 剩余寿命(%),厂商按写入量估算,最低 0
-    pub life_left_percent: u8,
+    #[serde(default)]
+    pub power_cycles: Option<u64>,
+    /// 累计写入(字节),只有部分 SSD 提供
+    #[serde(default)]
+    pub written_bytes: Option<u64>,
+    /// 累计读取(字节),只有部分 SSD 提供
+    #[serde(default)]
+    pub read_bytes: Option<u64>,
+    /// 剩余寿命(%),只有 SSD 提供
+    #[serde(default)]
+    pub life_left_percent: Option<u8>,
     /// 没正常关机就断电的次数
-    pub unsafe_shutdowns: u64,
+    #[serde(default)]
+    pub unsafe_shutdowns: Option<u64>,
     /// 数据校验出错次数,正常是 0
-    pub media_errors: u64,
-    /// 硬盘自己报的严重警告,0 是没有
-    pub critical_warning: u8,
+    #[serde(default)]
+    pub media_errors: Option<u64>,
+    /// 硬盘自己报的严重警告,0 是没有(NVMe 才有)
+    #[serde(default)]
+    pub critical_warning: Option<u8>,
+    /// 已重映射扇区数(SMART 05,机械盘重点看)
+    #[serde(default)]
+    pub reallocated_sectors: Option<u64>,
+    /// 待映射扇区数(SMART C5)
+    #[serde(default)]
+    pub pending_sectors: Option<u64>,
+    /// 无法校正扇区数(SMART C6)
+    #[serde(default)]
+    pub uncorrectable_sectors: Option<u64>,
+    /// 当前温度(°C)
+    #[serde(default)]
+    pub temperature_celsius: Option<u8>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]

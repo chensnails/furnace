@@ -206,9 +206,11 @@ fn recompute_changes(connection: &Connection) -> Result<(), ApiError> {
     // serial-v2：序列号清洗掉不可见控制字符后重算指纹，旧快照不会因清洗被误判成新版本
     const VERSION: &str = "serial-v2";
     let current: Option<String> = connection
-        .query_row("SELECT value FROM meta WHERE key = 'changes_version'", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT value FROM meta WHERE key = 'changes_version'",
+            [],
+            |row| row.get(0),
+        )
         .optional()?;
     if current.as_deref() == Some(VERSION) {
         return Ok(());
@@ -488,13 +490,19 @@ fn save_addresses(
     if !ips.is_empty() {
         connection.execute(
             "UPDATE clients SET ip_addresses = ?2 WHERE client_id = ?1",
-            params![client_id, serde_json::to_string(ips).map_err(ApiError::internal)?],
+            params![
+                client_id,
+                serde_json::to_string(ips).map_err(ApiError::internal)?
+            ],
         )?;
     }
     if !macs.is_empty() {
         connection.execute(
             "UPDATE clients SET mac_addresses = ?2 WHERE client_id = ?1",
-            params![client_id, serde_json::to_string(macs).map_err(ApiError::internal)?],
+            params![
+                client_id,
+                serde_json::to_string(macs).map_err(ApiError::internal)?
+            ],
         )?;
     }
     Ok(())
@@ -1252,16 +1260,8 @@ mod tests {
     #[test]
     fn 硬件变化只刷新当前版本() {
         let (_directory, mut connection) = test_database();
-        let first = upload(
-            &mut connection,
-            payload("client-1", "host-1", "serial-1"),
-        )
-        .unwrap();
-        let refreshed = upload(
-            &mut connection,
-            payload("client-1", "host-2", "serial-1"),
-        )
-        .unwrap();
+        let first = upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+        let refreshed = upload(&mut connection, payload("client-1", "host-2", "serial-1")).unwrap();
         assert!(refreshed.duplicate);
         assert_eq!(refreshed.snapshot_id, first.snapshot_id);
         assert_eq!(refreshed.uploaded_at, first.uploaded_at);
@@ -1280,7 +1280,13 @@ mod tests {
         );
         assert_eq!(clients(&connection).unwrap()[0].snapshot_count, 1);
         assert_eq!(clients(&connection).unwrap()[0].part_change_versions, 0);
-        assert_eq!(client_details(&connection, "client-1").unwrap().snapshots.len(), 1);
+        assert_eq!(
+            client_details(&connection, "client-1")
+                .unwrap()
+                .snapshots
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -1360,8 +1366,16 @@ mod tests {
     #[test]
     fn 合并后相同序列号只保留一个版本() {
         let (_directory, mut connection) = test_database();
-        upload(&mut connection, payload("client-old", "same-host", "serial-1")).unwrap();
-        upload(&mut connection, payload("client-new", "same-host", "serial-1")).unwrap();
+        upload(
+            &mut connection,
+            payload("client-old", "same-host", "serial-1"),
+        )
+        .unwrap();
+        upload(
+            &mut connection,
+            payload("client-new", "same-host", "serial-1"),
+        )
+        .unwrap();
         let list = clients(&connection).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].client_id, "client-old");

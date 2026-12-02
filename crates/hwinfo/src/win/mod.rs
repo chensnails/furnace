@@ -1,6 +1,7 @@
 //! Windows 采集实现。每一项一个线程并行跑,各自初始化 COM / 打开 WMI 连接,互不影响;
 //! 总共最多等 [`TIMEOUT`],没回来的项记"读取超时"。
 
+mod ata;
 mod board;
 mod cpu;
 mod device;

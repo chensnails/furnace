@@ -244,7 +244,9 @@ fn constant_time(actual: &[u8; 32], expected: &[u8; 32]) -> bool {
     actual
         .iter()
         .zip(expected)
-        .fold(0_u8, |difference, (left, right)| difference | (left ^ right))
+        .fold(0_u8, |difference, (left, right)| {
+            difference | (left ^ right)
+        })
         == 0
 }
 
@@ -490,14 +492,11 @@ mod tests {
             .uri("/api/upload")
             .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                serde_json::to_vec(&payload(client_id)).unwrap(),
-            ))
+            .body(Body::from(serde_json::to_vec(&payload(client_id)).unwrap()))
             .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
-            .unwrap()
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
     }
 
     #[tokio::test]
@@ -710,7 +709,10 @@ mod tests {
             serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
                 .unwrap();
         assert!(data["clients"].as_array().unwrap().is_empty());
-        let response = app.oneshot(authorized("/api/clients/client-1")).await.unwrap();
+        let response = app
+            .oneshot(authorized("/api/clients/client-1"))
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 }

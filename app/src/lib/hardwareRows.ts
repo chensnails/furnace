@@ -131,28 +131,37 @@ function diskPartitionRows(disk: Disk): Row[] {
   });
 }
 
-/** NVMe 健康字段：与服务器硬件卡片的展示项、单位完全一致。 */
+/** 后端字段可能是 null;挡掉非数字,避免把"未知"显示成 0。 */
+function healthNumber(value: number | null | undefined): number | null {
+  if (value == null) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** 硬盘健康字段：NVMe 日志与 SATA SMART 属性共用同一套展示口径。 */
 function diskHealthRows(disk: Disk): Row[] {
   const health = disk.health_detail;
   if (!health) return [];
-  const hours = Number(health.power_on_hours);
-  const cycles = Number(health.power_cycles);
-  const written = Number(health.written_bytes);
-  const read = Number(health.read_bytes);
-  const life = Number(health.life_left_percent);
-  const unsafe = Number(health.unsafe_shutdowns);
-  const errors = Number(health.media_errors);
-  const critical = Number(health.critical_warning);
-  return [
-    row("剩余寿命", Number.isFinite(life) ? `${life}%` : null),
-    row("通电时间", Number.isFinite(hours) ? `${hours} 小时` : null),
-    row("通电次数", Number.isFinite(cycles) ? `${cycles} 次` : null),
-    row("累计写入", Number.isFinite(written) ? fmtDecimal(written) : null),
-    row("累计读取", Number.isFinite(read) ? fmtDecimal(read) : null),
-    row("异常断电", Number.isFinite(unsafe) ? `${unsafe} 次` : null),
-    row("数据错误", Number.isFinite(errors) ? `${errors} 次` : null),
-    row("严重警告", Number.isFinite(critical) ? String(critical) : null),
-  ];
+  const rows: Row[] = [];
+  const value = (label: string, number: number | null, suffix = "") => {
+    if (number != null) rows.push(row(label, `${number}${suffix}`));
+  };
+  value("剩余寿命", healthNumber(health.life_left_percent), "%");
+  value("通电时间", healthNumber(health.power_on_hours), " 小时");
+  value("通电次数", healthNumber(health.power_cycles), " 次");
+  const written = healthNumber(health.written_bytes);
+  if (written != null) rows.push(row("累计写入", fmtDecimal(written)));
+  const read = healthNumber(health.read_bytes);
+  if (read != null) rows.push(row("累计读取", fmtDecimal(read)));
+  value("异常断电", healthNumber(health.unsafe_shutdowns), " 次");
+  value("数据错误", healthNumber(health.media_errors), " 次");
+  value("严重警告", healthNumber(health.critical_warning));
+  value("重映射扇区", healthNumber(health.reallocated_sectors), " 个");
+  value("待映射扇区", healthNumber(health.pending_sectors), " 个");
+  value("无法校正扇区", healthNumber(health.uncorrectable_sectors), " 个");
+  value("当前温度", healthNumber(health.temperature_celsius), " °C");
+  if (health.source) rows.push(row("健康来源", health.source));
+  return rows;
 }
 
 export function buildSections(info: HardwareInfo): Section[] {
