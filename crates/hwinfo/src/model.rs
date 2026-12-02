@@ -292,4 +292,13 @@ pub struct Battery {
     pub full_mwh: Option<u32>,
     /// 损耗百分比,0~100
     pub wear_percent: Option<f32>,
+    /// 当前状态:`charging` / `discharging` / `idle`;读不到为 None
+    #[serde(default)]
+    pub state: Option<String>,
+    /// 当前充电功率(W);未在充电或读不到为 None
+    #[serde(default)]
+    pub charge_power_w: Option<f64>,
+    /// 当前放电功率(W);未在放电或读不到为 None
+    #[serde(default)]
+    pub discharge_power_w: Option<f64>,
 }

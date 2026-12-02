@@ -1401,6 +1401,11 @@
     if (hardware.battery) {
       const battery = hardware.battery;
       const wear = Number(battery.wear_percent);
+      const stateText = battery.state === "charging" ? "充电中"
+        : battery.state === "discharging" ? "放电中"
+        : battery.state === "idle" ? "未充放电" : null;
+      const power = (value) => value != null && Number.isFinite(Number(value))
+        ? `${Number(value).toFixed(1)} W` : null;
       sections.append(hardwareCard("电池", {
         badge: Number.isFinite(wear) ? `损耗 ${wear.toFixed(1)}%` : undefined,
         changes: changesFor("hardware.battery"),
@@ -1409,6 +1414,9 @@
           ["设计容量", Number(battery.design_mwh) > 0 ? `${(battery.design_mwh / 1000).toFixed(1)} Wh` : null],
           ["满充容量", Number(battery.full_mwh) > 0 ? `${(battery.full_mwh / 1000).toFixed(1)} Wh` : null],
           ["损耗", Number.isFinite(wear) ? `${wear.toFixed(1)}%` : null],
+          ["当前状态", stateText],
+          ["充电功率", power(battery.charge_power_w)],
+          ["放电功率", power(battery.discharge_power_w)],
         ]),
       }));
     }

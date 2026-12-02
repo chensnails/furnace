@@ -407,6 +407,18 @@ export function buildSections(info: HardwareInfo): Section[] {
                 row("设计容量", mapOr(bat.design_mwh, (v) => `${v} mWh`)),
                 row("满充容量", mapOr(bat.full_mwh, (v) => `${v} mWh`)),
                 row("损耗", mapOr(bat.wear_percent, (v) => `${v.toFixed(1)}%`)),
+                row(
+                  "状态",
+                  bat.state === "charging"
+                    ? "充电中"
+                    : bat.state === "discharging"
+                      ? "放电中"
+                      : bat.state === "idle"
+                        ? "未充放电"
+                        : null,
+                ),
+                row("充电功率", mapOr(bat.charge_power_w, (v) => `${v.toFixed(1)} W`)),
+                row("放电功率", mapOr(bat.discharge_power_w, (v) => `${v.toFixed(1)} W`)),
               ],
             },
           ],

@@ -140,6 +140,12 @@ export interface Battery {
   design_mwh: number | null;
   full_mwh: number | null;
   wear_percent: number | null;
+  /** charging / discharging / idle；旧快照可能没有该字段 */
+  state?: string | null;
+  /** 当前充电功率 W；未在充电或旧快照为 null */
+  charge_power_w?: number | null;
+  /** 当前放电功率 W；未在放电或旧快照为 null */
+  discharge_power_w?: number | null;
 }
 
 /** 整机型号;组装机为 null */
@@ -364,6 +370,23 @@ export interface DownloadedUpdate {
   size: number;
 }
 
+// ---------------------------------------------------------------- 开机自启
+
+export interface AutostartStatus {
+  /** 计划任务存在且已启用 */
+  enabled: boolean;
+  /** 任务是否以最高权限运行 */
+  admin: boolean;
+  /** 当前进程是否已经提权 */
+  elevated: boolean;
+  /** 任务指向的程序路径 */
+  path: string | null;
+  /** 任务路径是否指向当前 exe */
+  path_matches: boolean;
+  /** 查询失败原因（任务不存在不算错误） */
+  error: string | null;
+}
+
 // ---------------------------------------------------------------- 命令
 
 export const api = {
@@ -410,6 +433,10 @@ export const api = {
   downloadUpdate: () => invoke<DownloadedUpdate>("download_update"),
   /** 替换当前程序并重启；固化测试包会拒绝 */
   installUpdate: (path: string) => invoke<void>("install_update", { path }),
+  /** 查询开机自启任务状态 */
+  autostartStatus: () => invoke<AutostartStatus>("autostart_status"),
+  /** 开启/关闭开机自启（首次需要 Windows UAC 授权一次） */
+  setAutostart: (enabled: boolean) => invoke<AutostartStatus>("set_autostart", { enabled }),
 };
 
 export function onBenchProgress(cb: (p: Progress) => void): Promise<UnlistenFn> {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AppInfo, UpdateInfo, UploadStatus } from "../lib/api";
+import type { AppInfo, AutostartStatus, UpdateInfo, UploadStatus } from "../lib/api";
 import { api } from "../lib/api";
 import { errText } from "../lib/format";
 import { FlameMark, IconCheck, IconFolder, IconLink } from "../components/Icons";
@@ -8,7 +8,7 @@ import { useToast } from "../components/Toast";
 
 const PRINCIPLES: [string, string][] = [
   ["本机优先", "不连接官方云服务；数据只发往你配置的收集端"],
-  ["绿色即用", "单文件运行，不安装服务、不写驱动、不需要管理员权限"],
+  ["绿色即用", "单文件运行，不安装服务、不写驱动；管理员权限仅开机自启可选"],
   ["随开随传", "打开程序即按配置上传，关闭或从托盘退出后即停止"],
   ["默认采集序列码", "配置收集端后随全量详细配置一起上传"],
   ["本机系统清单", "IP、MAC、程序与补丁仅发送到你配置的服务器"],
@@ -24,6 +24,8 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
+  const [autostartBusy, setAutostartBusy] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -31,10 +33,31 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
       .appInfo()
       .then((i) => alive && setInfo(i))
       .catch((e) => alive && toast({ text: `读取版本信息失败:${errText(e)}`, tone: "error" }));
+    api
+      .autostartStatus()
+      .then((s) => alive && setAutostart(s))
+      .catch(() => {});
     return () => {
       alive = false;
     };
   }, [toast]);
+
+  async function toggleAutostart() {
+    setAutostartBusy(true);
+    try {
+      const next = await api.setAutostart(!autostart?.enabled);
+      setAutostart(next);
+      toast({
+        text: next.enabled
+          ? "已开启开机自启：登录后自动以管理员权限运行，不再弹窗"
+          : "已关闭开机自启",
+      });
+    } catch (e) {
+      toast({ text: `设置开机自启失败:${errText(e)}`, tone: "error" });
+    } finally {
+      setAutostartBusy(false);
+    }
+  }
 
   async function checkForUpdate() {
     setUpdating(true);
@@ -118,6 +141,35 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
                 : "已是最新版本。"}
           </p>
         )}
+      </div>
+
+      <div className="mt-3 w-full rounded-md border border-ash-800 bg-ash-900 px-4 py-3 text-left">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">开机自启动</div>
+            <div className="mt-0.5 text-[13px] text-ash-400">
+              登录后自动以管理员权限运行，便于读取 SATA 硬盘健康数据
+            </div>
+          </div>
+          <button
+            disabled={autostartBusy}
+            onClick={toggleAutostart}
+            className={`shrink-0 rounded border px-3 py-1.5 text-[13px] transition-colors disabled:cursor-not-allowed disabled:text-hint ${
+              autostart?.enabled
+                ? "border-ash-700 text-ash-400 hover:border-ember hover:text-ember"
+                : "border-ember/60 text-ember hover:bg-ember/10"
+            }`}
+          >
+            {autostartBusy ? "处理中…" : autostart?.enabled ? "关闭自启" : "开启自启"}
+          </button>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-hint">
+          {autostart?.enabled
+            ? `已启用${autostart.admin ? "（最高权限）" : ""}；首次开启需在 Windows 弹窗中确认一次，之后自动启动不再弹窗。`
+            : "开启时会请求一次 Windows 管理员授权（用于创建计划任务），不是每次启动都弹窗。"}
+          {autostart?.error && ` 查询异常：${autostart.error}`}
+          {autostart?.enabled && !autostart.path_matches && " 当前程序路径已变化，建议关闭后重新开启。"}
+        </p>
       </div>
 
       <p className="mt-4 text-[15px] text-ash-400">开源、无广告的电脑配置查看、跑分与内网资产上报工具</p>

@@ -269,6 +269,23 @@ pub fn to_text(info: &HardwareInfo) -> String {
             line(&mut o, "设计容量", b.design_mwh.map(|v| format!("{v} mWh")));
             line(&mut o, "满充容量", b.full_mwh.map(|v| format!("{v} mWh")));
             line(&mut o, "损耗", b.wear_percent.map(|v| format!("{v:.1}%")));
+            let state = match b.state.as_deref() {
+                Some("charging") => Some("充电中".into()),
+                Some("discharging") => Some("放电中".into()),
+                Some("idle") => Some("未充放电".into()),
+                _ => None,
+            };
+            line(&mut o, "状态", state);
+            line(
+                &mut o,
+                "充电功率",
+                b.charge_power_w.map(|v| format!("{v:.1} W")),
+            );
+            line(
+                &mut o,
+                "放电功率",
+                b.discharge_power_w.map(|v| format!("{v:.1} W")),
+            );
         }
         // 读取失败(错误里有"电池"这一节)时写未知,真没电池才写无电池
         None if info.errors.iter().any(|e| e.section == "电池") => {

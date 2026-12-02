@@ -1,6 +1,7 @@
 // 发布版不弹控制台窗口
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod commands;
 mod history;
 mod update;
@@ -8,6 +9,10 @@ mod upload;
 mod webview2;
 
 fn main() {
+    // 开机自启的提权子进程：改完计划任务就退出，不走界面
+    if let Some(code) = autostart::handle_elevated_arg() {
+        std::process::exit(code);
+    }
     match furnace_agent::cli::dispatch() {
         furnace_agent::cli::Entry::Exit(0) => return,
         furnace_agent::cli::Entry::Exit(code) => std::process::exit(code),
@@ -92,6 +97,8 @@ fn run_gui() {
             update::check_update,
             update::download_update,
             update::install_update,
+            autostart::autostart_status,
+            autostart::set_autostart,
         ])
         .run(tauri::generate_context!());
     // 没有控制台,出错不能无声闪退:弹窗说明。缺 WebView2 是最常见的原因,单独提示去装

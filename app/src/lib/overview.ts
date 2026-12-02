@@ -175,6 +175,16 @@ export function buildOverview(info: HardwareInfo): OverviewRow[] {
 
   const bat = info.battery;
   if (bat) {
+    const power =
+      bat.charge_power_w != null
+        ? `充电 ${bat.charge_power_w.toFixed(1)} W`
+        : bat.discharge_power_w != null
+          ? `放电 ${bat.discharge_power_w.toFixed(1)} W`
+          : bat.state === "charging"
+            ? "充电中"
+            : bat.state === "discharging"
+              ? "放电中"
+              : null;
     rows.push({
       key: "battery",
       kind: "battery",
@@ -183,6 +193,7 @@ export function buildOverview(info: HardwareInfo): OverviewRow[] {
       params: [
         bat.full_mwh != null ? `满充 ${bat.full_mwh} mWh` : `满充容量${UNKNOWN}`,
         bat.wear_percent != null ? `损耗 ${bat.wear_percent.toFixed(1)}%` : `损耗${UNKNOWN}`,
+        ...(power ? [power] : []),
       ],
       error: err("电池"),
     });
