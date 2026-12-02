@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/chensnails/furnace/releases/latest";
 const COMPOSE_COMMAND: &str =
-    "cd /vol1/1000/Docker/furnace && docker compose -f docker/compose.yaml up -d --build";
+    "在服务器部署目录执行 docker compose -f docker/compose.yaml up -d --build";
 
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {

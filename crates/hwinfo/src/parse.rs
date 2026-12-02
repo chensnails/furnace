@@ -494,6 +494,7 @@ pub fn nvme_health(log: &[u8]) -> Option<crate::DiskHealth> {
     const UNIT: u64 = 512_000;
     Some(crate::DiskHealth {
         source: Some("NVMe".into()),
+        temperature_celsius: Some((kelvin - 273) as u8),
         critical_warning: Some(log[0]),
         life_left_percent: Some(100u8.saturating_sub(log[5])),
         read_bytes: Some(count(32)?.saturating_mul(UNIT)),
@@ -1087,6 +1088,7 @@ mod tests {
         log[144..160].copy_from_slice(&3u128.to_le_bytes()); // 异常断电
         let h = nvme_health(&log).expect("应解析成功");
         assert_eq!(h.source.as_deref(), Some("NVMe"));
+        assert_eq!(h.temperature_celsius, Some(30));
         assert_eq!(h.life_left_percent, Some(93));
         assert_eq!(h.written_bytes, Some(2 * 512_000));
         assert_eq!(h.power_cycles, Some(20));

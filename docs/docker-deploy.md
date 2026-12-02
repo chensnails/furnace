@@ -131,11 +131,10 @@ curl http://服务器内网IP:8787/api/health
 
 ## 7. 环境变量（可选）
 
-默认不需要任何环境变量，全部自动生成。需要固定端口、令牌或密码时，在 `docker/` 目录下把 `.env.example` 复制为 `.env` 并取消对应注释：
+默认不需要任何环境变量，全部自动生成。需要固定端口、令牌或密码时，在仓库根目录把 `docker/.env.example` 复制为 `.env` 并取消对应注释（Compose 从执行目录读取 `.env`，本文命令都在仓库根目录执行）：
 
 ```bash
-cd docker
-cp .env.example .env
+cp docker/.env.example .env
 # 编辑 .env：
 # FURNACE_SERVER_TOKEN=至少 16 个字符、不含空白的令牌
 # FURNACE_ADMIN_USER=admin

@@ -1,5 +1,5 @@
 //! 直接问 NVMe 盘:`IOCTL_STORAGE_QUERY_PROPERTY` 的协议专用查询,只查属性不申请读写权限,
-//! 普通用户也能读(SATA 盘要 ATA 直通、需管理员权限,本项目不支持)。
+//! 普通用户也能读(SATA 盘的 SMART 走 ATA 直通、需管理员权限,见 `ata.rs`)。
 //!
 //! - 健康日志(SMART / Health Information,日志页 02h):通电时间、写入量、剩余寿命
 
