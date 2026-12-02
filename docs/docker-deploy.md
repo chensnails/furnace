@@ -219,7 +219,7 @@ docker compose -f docker/compose.yaml cp furnace-server:/data/backup.db ./backup
 
 ## 10. 升级与卸载
 
-v0.1.5 起，管理端顶栏可直接“检查更新 → 一键更新”。更新源固定为本项目 GitHub Releases，下载后校验 `SHA256SUMS.txt`，替换 `/data/furnace-server` 并自动重启进程；数据卷不受影响，也不需要重建镜像。每次容器启动时，entrypoint 都会用镜像内置二进制刷新 `/data/furnace-server` 作为更新目标；一键更新在该容器运行期间有效，容器重启后回到镜像版本。
+管理端顶栏会检查 GitHub Releases 的最新版本。v0.1.8 起服务端不再分发 Linux 二进制，也不在容器内替换 `/data/furnace-server`：发现新版本后，在服务器部署目录执行下面的 Compose 命令，从源码重建镜像并重启容器。数据卷不受影响；每次容器启动时 entrypoint 都会把镜像内置二进制同步到 `/data/furnace-server`。
 
 手工源码升级（数据卷保留）仍然可用：
 
@@ -271,7 +271,7 @@ docker compose -f docker/compose.yaml down -v
 
 **改了静态页面没生效**
 
-Dashboard 的 HTML/CSS/JS 编译进服务端二进制，本地改源码后必须 `up -d --build` 重建镜像，单纯重启容器不会更新；发布版可通过管理端一键更新替换内置了新静态资源的二进制。
+Dashboard 的 HTML/CSS/JS 编译进服务端二进制，改源码后必须 `up -d --build` 重建镜像，单纯重启容器不会更新；服务端版本升级同样使用 Compose 重建。
 
 **时间显示不对**
 

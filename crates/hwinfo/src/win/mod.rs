@@ -6,15 +6,16 @@ mod board;
 mod cpu;
 mod device;
 mod devices;
-mod disk;
+pub(crate) mod disk;
 mod display;
 mod gpu;
 mod memory;
 mod nvme;
 mod os;
-mod power;
+pub(crate) mod power;
 mod serial;
 mod software;
+pub(crate) mod telemetry;
 mod util;
 mod wifi;
 

@@ -447,6 +447,10 @@ mod tests {
                 available_bytes: 24 * 1024 * 1024 * 1024,
                 usage_percent: 25.0,
             },
+            gpus: Vec::new(),
+            temperatures: Default::default(),
+            battery: None,
+            sampling_interval_seconds: Some(30),
             disks: vec![DiskTelemetry {
                 mount: "C:\\".into(),
                 total_bytes: 100,

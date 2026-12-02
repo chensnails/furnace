@@ -27,6 +27,45 @@ struct Partition {
     drive_letter: Option<String>,
 }
 
+/// 只读取每块盘 SMART 里的当前温度，供 30 秒级遥测使用。
+/// 不取分区、序列号和健康详情；休眠的 SATA 盘仍由 ATA 直通的超时逻辑跳过。
+pub fn sample_temperatures() -> Vec<(String, u8)> {
+    let Ok(con) = util::wmi("ROOT\\Microsoft\\Windows\\Storage") else {
+        return Vec::new();
+    };
+    let rows: Vec<PhysicalDisk> = util::query(
+        &con,
+        "SELECT DeviceId, MediaType, BusType FROM MSFT_PhysicalDisk",
+    )
+    .unwrap_or_default();
+    let mut result = Vec::new();
+    for row in rows {
+        let Some(number) = row
+            .device_id
+            .as_deref()
+            .and_then(|d| d.trim().parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let bus = parse::disk_bus(row.bus_type);
+        let media = parse::disk_media(row.media_type, row.bus_type);
+        let health = match bus {
+            Some("NVMe") => Device::physical_drive(number).and_then(|dev| nvme::health(&dev)),
+            Some("SATA") | Some("ATA") | Some("RAID")
+                if media == Some("SSD") || media == Some("HDD") =>
+            {
+                Device::physical_drive_rw(number)
+                    .and_then(|dev| ata::health(&dev, media == Some("SSD")))
+            }
+            _ => None,
+        };
+        if let Some(temp) = health.and_then(|h| h.temperature_celsius) {
+            result.push((format!("Disk {number}"), temp));
+        }
+    }
+    result
+}
+
 pub fn collect() -> SectionResult<Vec<Disk>> {
     let con = util::wmi("ROOT\\Microsoft\\Windows\\Storage")?;
     let rows: Vec<PhysicalDisk> = util::query(

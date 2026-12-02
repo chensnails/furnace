@@ -67,6 +67,7 @@ function Shell() {
   const [history, setHistory] = useState<BenchRecord[] | null>(null);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<UploadStatus | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const autoUploaded = useRef<{ hardware: HardwareInfo; serials: SerialInfo } | null>(null);
 
   const [opts, setOpts] = useState<UiBenchOptions>({
@@ -106,6 +107,17 @@ function Shell() {
       })
       .finally(() => setSerialsLoading(false));
   }, []);
+
+  const refreshAll = useCallback(async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await Promise.all([loadInfo(), loadSerials()]);
+      toast({ text: "已重新采集并刷新" });
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadInfo, loadSerials, refreshing, toast]);
 
   const uploadNow = useCallback(async (hardware: HardwareInfo, serials: SerialInfo) => {
     setUploadStatus((previous) => previous ? { ...previous, state: "uploading", message: "正在连接收集端…" } : previous);
@@ -205,7 +217,13 @@ function Shell() {
 
   return (
     <div className="flex h-full">
-      <SideNav active={activeTab} locked={locked} onNavigate={navigate} />
+      <SideNav
+        active={activeTab}
+        locked={locked}
+        onNavigate={navigate}
+        onRefresh={() => void refreshAll()}
+        refreshing={refreshing}
+      />
       <main className="forge-glow min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
         {page.name === "home" && (
           <HomePage

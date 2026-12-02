@@ -121,43 +121,9 @@ jobs:
           path: out/*
           if-no-files-found: error
 
-  # 收集端一键更新要用的 Linux 二进制，单独在 Linux 上构建
-  build-server:
-    needs: check
-    if: needs.check.outputs.release == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ needs.check.outputs.sha }}
-          persist-credentials: false
-
-      - name: Rust 工具链(按 rust-toolchain.toml)
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-
-      - name: 构建收集端
-        run: cargo build --locked --release -p furnace-server
-
-      - name: 整理发布文件
-        run: |
-          mkdir -p out
-          version="${{ needs.check.outputs.version }}"
-          asset="furnace-server_${version}_linux-x64"
-          cp target/release/furnace-server "out/$asset"
-          sha256sum "out/$asset" | sed 's#out/##' > out/server.sha256
-          cat out/server.sha256
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: release-files-server
-          path: out/*
-          if-no-files-found: error
-
   # 只有这一步有写权限:不碰源码、不跑构建,只把上一步的产物发出去
   publish:
-    needs: [check, build, build-server]
+    needs: [check, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -167,15 +133,9 @@ jobs:
           name: release-files
           path: out
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-files-server
-          path: out
-
       - name: 汇总校验文件
         run: |
-          cat out/client.sha256 out/server.sha256 > out/SHA256SUMS.txt
-          rm out/client.sha256 out/server.sha256
+          mv out/client.sha256 out/SHA256SUMS.txt
           cat out/SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
@@ -187,5 +147,6 @@ jobs:
           make_latest: true
           generate_release_notes: true
           body: |
-            正式版资源：`furnace-clinet_${{ needs.check.outputs.version }}_x64.exe`（桌面端）、`furnace-server_${{ needs.check.outputs.version }}_linux-x64`（收集端）。
+            正式版资源：`furnace-clinet_${{ needs.check.outputs.version }}_x64.exe`（桌面端）。
+            收集端不再分发 Linux 二进制，请在服务器部署目录用 Docker Compose 从源码重建：`docker compose -f docker/compose.yaml up -d --build`。
             `furnace-clinet-gl_*.exe` 为固化收集端地址与令牌的测试包，**仅测试使用**，不支持自动更新，请勿作为正式版分发。

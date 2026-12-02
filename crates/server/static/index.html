@@ -85,11 +85,13 @@
             <dl id="device-meta" class="device-meta"></dl>
             <section class="telemetry-section" aria-label="实时遥测">
               <div class="section-title"><h3>实时状态</h3><span id="telemetry-age" class="badge">尚无遥测</span></div>
-              <div id="telemetry-empty" class="telemetry-empty muted small">该设备尚未上报遥测。在设备上打开炉大师客户端后会在此显示 CPU、内存、磁盘与网络状态。</div>
+              <div id="telemetry-empty" class="telemetry-empty muted small">该设备尚未上报遥测。在设备上打开炉大师客户端后会在此显示 CPU、内存、显卡、磁盘、网络、温度与电池状态。</div>
               <div id="telemetry-live" hidden>
                 <div class="live-grid">
                   <article class="live-card"><span>CPU</span><strong id="live-cpu">—</strong><small id="live-cpu-extra"></small><div id="cpu-meter" class="live-meter" aria-hidden="true"></div></article>
                   <article class="live-card"><span>内存</span><strong id="live-memory">—</strong><small id="live-memory-extra"></small><div id="memory-meter" class="live-meter" aria-hidden="true"></div></article>
+                  <article class="live-card"><span>显卡</span><strong id="live-gpu">—</strong><small id="live-gpu-extra"></small></article>
+                  <article class="live-card"><span>电池</span><strong id="live-battery">—</strong><small id="live-battery-extra"></small></article>
                   <article class="live-card"><span>运行时间</span><strong id="live-uptime">—</strong><small id="live-agent"></small></article>
                 </div>
                 <div class="chart-wrap">

@@ -67,16 +67,18 @@ pub fn collect_battery() -> SectionResult<Option<Battery>> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct PowerReading {
-    state: String,
+pub struct PowerReading {
+    pub state: String,
+    /// 电量百分比 0~100
+    pub charge_percent: Option<f32>,
     /// 充电功率(W),只有充电中才有值
-    charge: Option<f64>,
+    pub charge: Option<f64>,
     /// 放电功率(W),只有放电中才有值
-    discharge: Option<f64>,
+    pub discharge: Option<f64>,
 }
 
 /// 读当前充放电状态与功率。没有电池或系统 API 失败返回 None。
-fn power_state() -> Option<PowerReading> {
+pub fn power_state() -> Option<PowerReading> {
     let mut raw = SYSTEM_BATTERY_STATE::default();
     let status = unsafe {
         CallNtPowerInformation(
@@ -90,27 +92,45 @@ fn power_state() -> Option<PowerReading> {
     if status.0 != 0 || !raw.BatteryPresent {
         return None;
     }
-    Some(power_reading(raw.Charging, raw.Discharging, raw.Rate))
+    Some(power_reading(
+        raw.Charging,
+        raw.Discharging,
+        raw.Rate,
+        raw.MaxCapacity,
+        raw.RemainingCapacity,
+    ))
 }
 
 /// 纯逻辑部分单独拆出来,方便用假数据验证 mW→W 和方向判断。
-fn power_reading(charging: bool, discharging: bool, rate_mw: u32) -> PowerReading {
+fn power_reading(
+    charging: bool,
+    discharging: bool,
+    rate_mw: u32,
+    max_capacity: u32,
+    remaining_capacity: u32,
+) -> PowerReading {
     let watts = (rate_mw > 0).then(|| f64::from(rate_mw) / 1000.0);
+    let charge_percent = (max_capacity > 0).then(|| {
+        (remaining_capacity as f64 / max_capacity as f64 * 100.0).clamp(0.0, 100.0) as f32
+    });
     if charging {
         PowerReading {
             state: "charging".into(),
+            charge_percent,
             charge: watts,
             discharge: None,
         }
     } else if discharging {
         PowerReading {
             state: "discharging".into(),
+            charge_percent,
             charge: None,
             discharge: watts,
         }
     } else {
         PowerReading {
             state: "idle".into(),
+            charge_percent,
             charge: None,
             discharge: None,
         }
@@ -144,9 +164,10 @@ mod tests {
     #[test]
     fn 充电功率按方向归档() {
         assert_eq!(
-            power_reading(true, false, 45_000),
+            power_reading(true, false, 45_000, 100, 80),
             PowerReading {
                 state: "charging".into(),
+                charge_percent: Some(80.0),
                 charge: Some(45.0),
                 discharge: None,
             }
@@ -156,9 +177,10 @@ mod tests {
     #[test]
     fn 放电功率按方向归档() {
         assert_eq!(
-            power_reading(false, true, 12_500),
+            power_reading(false, true, 12_500, 100, 55),
             PowerReading {
                 state: "discharging".into(),
+                charge_percent: Some(55.0),
                 charge: None,
                 discharge: Some(12.5),
             }
@@ -167,12 +189,12 @@ mod tests {
 
     #[test]
     fn 未充放电时功率是未知不是零() {
-        let idle = power_reading(false, false, 0);
+        let idle = power_reading(false, false, 0, 100, 100);
         assert_eq!(idle.state, "idle");
         assert_eq!(idle.charge, None);
         assert_eq!(idle.discharge, None);
         // 系统偶尔会报一个残留速率,没有方向时不猜
-        let unknown = power_reading(false, false, 3_000);
+        let unknown = power_reading(false, false, 3_000, 100, 100);
         assert_eq!(unknown.charge, None);
         assert_eq!(unknown.discharge, None);
     }

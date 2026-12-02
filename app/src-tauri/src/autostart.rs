@@ -236,14 +236,15 @@ impl Drop for ComGuard {
 
 #[cfg(windows)]
 fn task_service() -> Result<windows::Win32::System::TaskScheduler::ITaskService, String> {
-    use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance};
+    use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
     use windows::Win32::System::TaskScheduler::ITaskService;
     use windows::Win32::System::Variant::VARIANT;
     use windows::core::GUID;
 
-    // CLSID_TaskScheduler / IID_ITaskService
+    // CLSID_TaskScheduler：taskschd.dll 注册的是 InprocServer32，不是 LocalServer32。
+    // 之前用 CLSCTX_LOCAL_SERVER 会报 REGDB_E_CLASSNOTREG（0x80040154）。
     let clsid = GUID::from_u128(0x0f87369f_a4e5_4cfc_bd3e_73e6154572dd);
-    let service: ITaskService = unsafe { CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER) }
+    let service: ITaskService = unsafe { CoCreateInstance(&clsid, None, CLSCTX_ALL) }
         .map_err(|e| format!("连接任务计划服务失败：{e}"))?;
     let empty = VARIANT::default();
     unsafe { service.Connect(&empty, &empty, &empty, &empty) }
@@ -452,5 +453,16 @@ mod tests {
     fn 拒绝非法十六进制() {
         assert!(decode_hex("abc").is_err());
         assert!(decode_hex("zz").is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn 任务计划服务可查询() {
+        // 只读查询，不改系统。默认跳过，CI/无任务计划服务的环境不会受影响。
+        if std::env::var_os("FURNACE_TEST_TASK_SCHEDULER").is_none() {
+            return;
+        }
+        let status = query_status();
+        assert!(status.is_ok(), "查询失败：{status:?}");
     }
 }

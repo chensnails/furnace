@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { FlameMark, IconDetail, IconHistory, IconInfo, IconOverview, IconSerial } from "./Icons";
+import { FlameMark, IconDetail, IconHistory, IconInfo, IconOverview, IconRefresh, IconSerial } from "./Icons";
 
 export type Tab = "home" | "detail" | "serials" | "history" | "about";
 
@@ -15,6 +15,9 @@ interface Props {
   /** 跑分中锁住导航 */
   locked: boolean;
   onNavigate: (t: Tab) => void;
+  /** 手动重新采集硬件与遥测 */
+  onRefresh: () => void;
+  refreshing: boolean;
 }
 
 function NavItem({
@@ -66,7 +69,7 @@ function NavItem({
 }
 
 /** 左侧图标栏 */
-export default function SideNav({ active, locked, onNavigate }: Props) {
+export default function SideNav({ active, locked, onNavigate, onRefresh, refreshing }: Props) {
   return (
     <nav
       aria-label="页面"
@@ -78,9 +81,23 @@ export default function SideNav({ active, locked, onNavigate }: Props) {
         className="pointer-events-none absolute inset-x-0 bottom-0 h-40"
         style={{ background: "radial-gradient(80% 60% at 50% 100%, rgba(255,106,26,0.10), transparent 70%)" }}
       />
-      <div className="relative mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-ash-800 bg-ash-950 shadow-[inset_0_-10px_18px_-10px_rgba(255,106,26,0.45)]">
+      <div className="relative mb-2 flex h-12 w-12 items-center justify-center rounded-xl border border-ash-800 bg-ash-950 shadow-[inset_0_-10px_18px_-10px_rgba(255,106,26,0.45)]">
         <FlameMark className="h-7 w-7" />
       </div>
+      <button
+        type="button"
+        onClick={onRefresh}
+        disabled={locked || refreshing}
+        title={locked ? "跑分中暂不能刷新" : "重新采集硬件与遥测数据"}
+        className={`relative mb-3 flex h-[46px] w-[60px] flex-col items-center justify-center gap-0.5 rounded-lg transition-colors ${
+          locked || refreshing
+            ? "cursor-not-allowed text-hint"
+            : "text-ash-400 hover:bg-ash-900 hover:text-ember"
+        }`}
+      >
+        <IconRefresh className={`h-[18px] w-[18px] ${refreshing ? "animate-spin" : ""}`} />
+        <span className="text-[11px] leading-none tracking-[0.1em]">{refreshing ? "刷新中" : "刷新"}</span>
+      </button>
       <div className="relative flex flex-col items-center gap-1.5">
         {MAIN.map((t) => (
           <NavItem

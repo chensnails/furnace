@@ -1,6 +1,6 @@
 use furnace_protocol::{
-    CpuTelemetry, DiskTelemetry, MemoryTelemetry, NetworkTelemetry, TELEMETRY_SCHEMA_VERSION,
-    TelemetryPayload,
+    BatteryTelemetry, CpuTelemetry, DiskTelemetry, GpuTelemetry, MemoryTelemetry, NetworkTelemetry,
+    TELEMETRY_SCHEMA_VERSION, TelemetryPayload, TemperatureTelemetry,
 };
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -48,6 +48,21 @@ impl Sampler {
     pub fn collect(&mut self, client_id: &str, agent_version: &str) -> TelemetryPayload {
         let cpu = self.cpu();
         let (ip_addresses, mac_addresses) = adapter_addresses();
+        let temperatures = hwinfo::sampling::temperatures();
+        let gpus: Vec<GpuTelemetry> = hwinfo::sampling::gpu_samples()
+            .into_iter()
+            .map(|sample| GpuTelemetry {
+                name: sample.name,
+                usage_percent: sample.usage_percent,
+                temperature_celsius: temperatures.gpu_celsius,
+            })
+            .collect();
+        let battery = hwinfo::sampling::battery().map(|sample| BatteryTelemetry {
+            state: Some(sample.state),
+            charge_percent: sample.charge_percent,
+            charge_power_w: sample.charge_power_w,
+            discharge_power_w: sample.discharge_power_w,
+        });
         TelemetryPayload {
             schema_version: TELEMETRY_SCHEMA_VERSION,
             client_id: client_id.into(),
@@ -57,6 +72,14 @@ impl Sampler {
                 / 1000,
             cpu,
             memory: memory(),
+            gpus,
+            temperatures: TemperatureTelemetry {
+                cpu_celsius: temperatures.cpu_celsius,
+                gpu_celsius: temperatures.gpu_celsius,
+                disk_celsius: temperatures.disk_celsius,
+            },
+            battery,
+            sampling_interval_seconds: None,
             disks: disks(),
             network: self.network(),
             ip_addresses,

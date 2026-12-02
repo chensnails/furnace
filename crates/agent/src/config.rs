@@ -12,6 +12,18 @@ fn default_inventory() -> u64 {
     6 * 60 * 60
 }
 
+fn default_adaptive() -> bool {
+    true
+}
+
+fn default_telemetry_min() -> u64 {
+    10
+}
+
+fn default_telemetry_max() -> u64 {
+    120
+}
+
 /// 绿色客户端的收集端配置：只有地址和上传令牌。
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AgentSettings {
@@ -19,6 +31,13 @@ pub struct AgentSettings {
     pub token: String,
     #[serde(default = "default_telemetry")]
     pub telemetry_interval_seconds: u64,
+    /// 自适应采样：活跃时缩短间隔，空闲时拉长，不再固定 30 秒
+    #[serde(default = "default_adaptive")]
+    pub adaptive_sampling: bool,
+    #[serde(default = "default_telemetry_min")]
+    pub telemetry_min_interval_seconds: u64,
+    #[serde(default = "default_telemetry_max")]
+    pub telemetry_max_interval_seconds: u64,
     #[serde(default = "default_inventory")]
     pub inventory_interval_seconds: u64,
 }
@@ -58,6 +77,17 @@ impl AgentSettings {
                 return Err(format!("{name} 必须在 10 秒到 7 天之间"));
             }
         }
+        if !(5..=3600).contains(&self.telemetry_min_interval_seconds) {
+            return Err("telemetry_min_interval_seconds 必须在 5 秒到 1 小时之间".into());
+        }
+        if self.telemetry_max_interval_seconds < self.telemetry_interval_seconds
+            || self.telemetry_max_interval_seconds > 7 * 24 * 60 * 60
+        {
+            return Err("telemetry_max_interval_seconds 不能小于基础间隔或大于 7 天".into());
+        }
+        if self.telemetry_min_interval_seconds > self.telemetry_interval_seconds {
+            return Err("telemetry_min_interval_seconds 不能大于基础间隔".into());
+        }
         Ok(())
     }
 }
@@ -96,6 +126,9 @@ pub fn load_settings() -> Result<AgentSettings, String> {
         server_url: env!("FURNACE_GL_SERVER_URL").to_string(),
         token: env!("FURNACE_GL_TOKEN").to_string(),
         telemetry_interval_seconds: default_telemetry(),
+        adaptive_sampling: default_adaptive(),
+        telemetry_min_interval_seconds: default_telemetry_min(),
+        telemetry_max_interval_seconds: default_telemetry_max(),
         inventory_interval_seconds: default_inventory(),
     };
     settings
@@ -141,6 +174,9 @@ mod tests {
             server_url: "http://127.0.0.1:8787".into(),
             token: "1234567890abcdef".into(),
             telemetry_interval_seconds: 30,
+            adaptive_sampling: true,
+            telemetry_min_interval_seconds: 5,
+            telemetry_max_interval_seconds: 120,
             inventory_interval_seconds: 3600,
         }
     }

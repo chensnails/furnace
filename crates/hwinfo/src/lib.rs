@@ -5,6 +5,7 @@
 
 mod model;
 pub mod parse;
+pub mod sampling;
 mod serial;
 mod text;
 #[cfg(windows)]

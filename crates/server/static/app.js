@@ -129,8 +129,14 @@
     try {
       const data = await api("/api/update/check");
       serverUpdateInfo = data;
-      updateStatus.textContent = data.update_available ? `可更新 v${data.latest_version}` : `v${data.current_version}`;
-      serverUpdateButton.textContent = data.update_available ? `一键更新 v${data.latest_version}` : "已是最新";
+      const composeMode = data.method === "docker-compose" || data.supported === false;
+      updateStatus.textContent = data.update_available
+        ? `可更新 v${data.latest_version}${composeMode ? " · Compose" : ""}`
+        : `v${data.current_version}`;
+      serverUpdateButton.textContent = data.update_available
+        ? (composeMode ? `更新方式 v${data.latest_version}` : `一键更新 v${data.latest_version}`)
+        : "已是最新";
+      serverUpdateButton.title = composeMode ? "查看 Docker Compose 升级命令" : "从 GitHub Releases 更新收集端";
       serverUpdateButton.classList.toggle("update-available", Boolean(data.update_available));
       if (!silent) showToast(data.update_available ? `发现新版本 v${data.latest_version}` : "已是最新版本");
     } catch (error) {
@@ -178,8 +184,13 @@
   }
 
   function onServerUpdateClick() {
-    if (serverUpdateInfo?.update_available) void installServerUpdate();
-    else void checkServerUpdate();
+    if (serverUpdateInfo?.update_available) {
+      if (serverUpdateInfo.method === "docker-compose" || serverUpdateInfo.supported === false) {
+        showToast(serverUpdateInfo.command || "请在服务器部署目录执行 docker compose -f docker/compose.yaml up -d --build");
+        return;
+      }
+      void installServerUpdate();
+    } else void checkServerUpdate();
   }
 
   function showDashboard() {
@@ -481,6 +492,9 @@
     clearMeter("memory-meter");
     byId("legend-cpu").textContent = "—";
     byId("legend-memory").textContent = "—";
+    for (const id of ["live-gpu", "live-gpu-extra", "live-battery", "live-battery-extra"]) {
+      byId(id).textContent = "—";
+    }
     for (const id of ["chart-time-start", "chart-time-mid", "chart-time-end"]) {
       byId(id).textContent = "—";
     }
@@ -506,17 +520,42 @@
     const latest = data.latest;
     const samples = Array.isArray(data.samples) ? data.samples : [];
     if (!latest || !latest.payload) {
-      clearTelemetry("该设备尚未上报遥测。安装并启动炉大师后台服务后会在此显示实时状态。");
+      clearTelemetry("该设备尚未上报遥测。在设备上打开炉大师客户端后会在此显示 CPU、内存、显卡、磁盘、网络、温度与电池状态。");
       return;
     }
     const payload = latest.payload;
     byId("telemetry-empty").hidden = true;
     byId("telemetry-live").hidden = false;
-    byId("telemetry-age").textContent = `${relativeTime(latest.received_at)}采集`;
+    const sampling = Number(payload.sampling_interval_seconds);
+    byId("telemetry-age").textContent = `${relativeTime(latest.received_at)}采集${
+      Number.isFinite(sampling) && sampling > 0 ? ` · 每 ${sampling}s 自适应` : ""
+    }`;
     byId("live-cpu").textContent = formatPercent(payload.cpu.usage_percent);
-    byId("live-cpu-extra").textContent = `${payload.cpu.logical_cores || "—"} 个逻辑核心`;
+    byId("live-cpu-extra").textContent = `${payload.cpu.logical_cores || "—"} 核 · ${formatTemp(payload.temperatures?.cpu_celsius)}`;
     byId("live-memory").textContent = formatPercent(payload.memory.usage_percent);
     byId("live-memory-extra").textContent = `${formatBytes(payload.memory.used_bytes)} / ${formatBytes(payload.memory.total_bytes)} · 可用 ${formatBytes(payload.memory.available_bytes)}`;
+
+    const gpus = Array.isArray(payload.gpus) ? payload.gpus : [];
+    const gpu = gpus.find((item) => Number.isFinite(Number(item.usage_percent))) ?? gpus[0];
+    byId("live-gpu").textContent = gpu ? formatPercent(gpu.usage_percent) : "—";
+    byId("live-gpu-extra").textContent = gpu
+      ? `${gpu.name || "GPU"} · ${formatTemp(payload.temperatures?.gpu_celsius ?? gpu.temperature_celsius)}`
+      : "—";
+
+    const battery = payload.battery;
+    const batteryState = battery?.state === "charging" ? "充电中"
+      : battery?.state === "discharging" ? "放电中"
+      : battery?.state === "idle" ? "未充放电" : "—";
+    const batteryPower = Number(battery?.charge_power_w) > 0
+      ? battery.charge_power_w
+      : Number(battery?.discharge_power_w) > 0
+        ? battery.discharge_power_w
+        : null;
+    byId("live-battery").textContent = Number.isFinite(Number(battery?.charge_percent))
+      ? formatPercent(battery.charge_percent)
+      : batteryState;
+    byId("live-battery-extra").textContent = `${batteryState} · ${formatWatts(batteryPower)}`;
+
     byId("live-uptime").textContent = formatUptime(payload.uptime_seconds);
     byId("live-agent").textContent = `服务 ${payload.agent_version || "版本未知"}`;
     byId("legend-cpu").textContent = formatPercent(payload.cpu.usage_percent);
@@ -547,7 +586,11 @@
     } else {
       for (const disk of payload.disks) {
         const row = element("div", "live-row");
-        row.append(element("span", "", `${disk.mount} · ${formatPercent(disk.usage_percent)}`), element("span", "", `剩余 ${formatBytes(disk.free_bytes)} / ${formatBytes(disk.total_bytes)}`));
+        const diskTemp = formatTemp(payload.temperatures?.disk_celsius);
+        row.append(
+          element("span", "", `${disk.mount} · ${formatPercent(disk.usage_percent)}${diskTemp !== "—" ? ` · ${diskTemp}` : ""}`),
+          element("span", "", `剩余 ${formatBytes(disk.free_bytes)} / ${formatBytes(disk.total_bytes)}`),
+        );
         disks.append(row);
       }
     }
@@ -1522,6 +1565,16 @@
   function formatPercent(value) {
     const number = Number(value);
     return Number.isFinite(number) ? `${number.toFixed(1)}%` : "—";
+  }
+
+  function formatWatts(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? `${number.toFixed(1)} W` : "—";
+  }
+
+  function formatTemp(value) {
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? `${number.toFixed(0)} °C` : "—";
   }
 
   function formatBytes(value) {

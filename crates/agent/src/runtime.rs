@@ -1,3 +1,4 @@
+use crate::adaptive::{self, Metrics};
 use crate::config::{self, AgentSettings, CLIENT_ID_FILE};
 use crate::telemetry::Sampler;
 use furnace_protocol::{
@@ -93,7 +94,9 @@ async fn run_loop(settings: AgentSettings, stop: Arc<AtomicBool>) -> Result<(), 
     let mut sampler = Sampler::new();
 
     // 第一次采样只建立 CPU / 网络速率基线
-    let _ = sampler.collect(&client_id, env!("CARGO_PKG_VERSION"));
+    let baseline = sampler.collect(&client_id, env!("CARGO_PKG_VERSION"));
+    let mut previous_metrics = Some(Metrics::from_payload(&baseline));
+    let mut score_ema = 0.0_f32;
     tokio::time::sleep(Duration::from_millis(500)).await;
     log(&format!("客户端已启动，客户端编号 {client_id}"));
 
@@ -109,8 +112,31 @@ async fn run_loop(settings: AgentSettings, stop: Arc<AtomicBool>) -> Result<(), 
             }
         }
         if now >= telemetry_due {
-            telemetry_due = now + Duration::from_secs(settings.telemetry_interval_seconds);
-            let payload = sampler.collect(&client_id, env!("CARGO_PKG_VERSION"));
+            let client_id_for_sample = client_id.clone();
+            let (mut payload, returned) = tokio::task::spawn_blocking(move || {
+                let payload = sampler.collect(&client_id_for_sample, env!("CARGO_PKG_VERSION"));
+                (payload, sampler)
+            })
+            .await
+            .map_err(|error| format!("遥测采集线程失败：{error}"))?;
+            sampler = returned;
+
+            let metrics = Metrics::from_payload(&payload);
+            let score = adaptive::change_score(previous_metrics, metrics);
+            previous_metrics = Some(metrics);
+            score_ema = score_ema * 0.6 + score * 0.4;
+            let interval = if settings.adaptive_sampling {
+                adaptive::next_interval(
+                    score_ema,
+                    settings.telemetry_interval_seconds,
+                    settings.telemetry_min_interval_seconds,
+                    settings.telemetry_max_interval_seconds,
+                )
+            } else {
+                Duration::from_secs(settings.telemetry_interval_seconds)
+            };
+            telemetry_due = Instant::now() + interval;
+            payload.sampling_interval_seconds = Some(interval.as_secs() as u32);
             if let Err(error) = upload_telemetry(&client, &settings, &payload).await {
                 log(&format!("遥测上传失败：{error}"));
             }

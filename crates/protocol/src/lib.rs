@@ -59,6 +59,18 @@ pub struct TelemetryPayload {
     pub uptime_seconds: u64,
     pub cpu: CpuTelemetry,
     pub memory: MemoryTelemetry,
+    /// 显卡实时使用率（Windows GPU Engine 计数器聚合，读不到为空）
+    #[serde(default)]
+    pub gpus: Vec<GpuTelemetry>,
+    /// CPU / GPU / 硬盘温度（°C），读不到为空
+    #[serde(default)]
+    pub temperatures: TemperatureTelemetry,
+    /// 电池充放电状态与功率，台式机为 None
+    #[serde(default)]
+    pub battery: Option<BatteryTelemetry>,
+    /// 本次自适应采样实际采用的间隔（秒）
+    #[serde(default)]
+    pub sampling_interval_seconds: Option<u32>,
     pub disks: Vec<DiskTelemetry>,
     pub network: Vec<NetworkTelemetry>,
     /// 本次采样时活动网卡的地址，仅用于 Dashboard 检索。
@@ -81,6 +93,31 @@ pub struct MemoryTelemetry {
     pub used_bytes: u64,
     pub available_bytes: u64,
     pub usage_percent: f32,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
+pub struct GpuTelemetry {
+    pub name: String,
+    /// 同一 GPU 各引擎合计使用率，已经限制在 0~100
+    pub usage_percent: Option<f32>,
+    pub temperature_celsius: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
+pub struct TemperatureTelemetry {
+    pub cpu_celsius: Option<u8>,
+    pub gpu_celsius: Option<u8>,
+    /// 所有硬盘里的最高温度
+    pub disk_celsius: Option<u8>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]
+pub struct BatteryTelemetry {
+    /// charging / discharging / idle
+    pub state: Option<String>,
+    pub charge_percent: Option<f32>,
+    pub charge_power_w: Option<f32>,
+    pub discharge_power_w: Option<f32>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, PartialEq)]

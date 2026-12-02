@@ -1,17 +1,16 @@
 //! 直接问 NVMe 盘:`IOCTL_STORAGE_QUERY_PROPERTY` 的协议专用查询,只查属性不申请读写权限,
 //! 普通用户也能读(SATA 盘要 ATA 直通、需管理员权限,本项目不支持)。
 //!
-//! - Identify Controller:标签上的序列号(WMI 给 NVMe 盘的是 EUI-64,不是印的那串)
 //! - 健康日志(SMART / Health Information,日志页 02h):通电时间、写入量、剩余寿命
 
 use super::device::Device;
 use crate::{DiskHealth, parse};
 use std::mem::size_of;
 use windows::Win32::System::Ioctl::{
-    IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeIdentify, NVMeDataTypeLogPage, PropertyStandardQuery,
-    ProtocolTypeNvme, STORAGE_PROPERTY_ID, STORAGE_PROTOCOL_DATA_DESCRIPTOR,
-    STORAGE_PROTOCOL_NVME_DATA_TYPE, STORAGE_PROTOCOL_SPECIFIC_DATA, STORAGE_QUERY_TYPE,
-    StorageAdapterProtocolSpecificProperty, StorageDeviceProtocolSpecificProperty,
+    IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeLogPage, PropertyStandardQuery, ProtocolTypeNvme,
+    STORAGE_PROPERTY_ID, STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_NVME_DATA_TYPE,
+    STORAGE_PROTOCOL_SPECIFIC_DATA, STORAGE_QUERY_TYPE, StorageAdapterProtocolSpecificProperty,
+    StorageDeviceProtocolSpecificProperty,
 };
 
 /// 查询/返回共用缓冲区:前 8 字节是 `STORAGE_PROPERTY_QUERY` 的头
@@ -64,21 +63,6 @@ fn query(
         && buf.spec.ProtocolDataLength as usize >= len
         && returned as usize >= header + len;
     valid.then(|| buf.data[..len].to_vec())
-}
-
-/// Identify Controller(CNS = 1)第 4~23 字节的序列号。
-/// 控制器信息要按"适配器"查;按"设备"查拿回来的是命名空间信息(开头是扇区数)。
-#[allow(dead_code)]
-pub fn serial(dev: &Device) -> Option<String> {
-    let data = query(
-        dev,
-        StorageAdapterProtocolSpecificProperty,
-        NVMeDataTypeIdentify,
-        1,
-        4096,
-    )?;
-    let sn: String = data[4..24].iter().map(|&b| b as char).collect();
-    parse::clean_serial(&sn)
 }
 
 /// 健康日志(日志页 02h,512 字节)。按"设备""适配器"两种查法依次试,

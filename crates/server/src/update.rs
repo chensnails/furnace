@@ -1,28 +1,22 @@
-//! 收集端一键更新：只从项目 GitHub Releases 取版本与服务端安装包。
-//! Docker 镜像用 entrypoint 监管进程；这里替换 /data/furnace-server 后退出，
-//! 监管进程检测到重启标记后会用新二进制重新启动。
+//! 收集端版本检查。
+//!
+//! 服务端从 v0.1.8 起不再分发 Linux 二进制：部署和更新统一在服务器上用
+//! Docker Compose 从源码重建镜像。这里只查询 GitHub Releases 版本号，
+//! 管理端显示更新提示和执行命令，不再下载/替换进程二进制。
 
 use crate::error::ApiError;
 use axum::Json;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/chensnails/furnace/releases/latest";
+const COMPOSE_COMMAND: &str =
+    "cd /vol1/1000/Docker/furnace && docker compose -f docker/compose.yaml up -d --build";
 
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,
     published_at: Option<String>,
     body: Option<String>,
-    assets: Vec<GitHubAsset>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GitHubAsset {
-    name: String,
-    browser_download_url: String,
-    size: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -32,19 +26,21 @@ pub struct ServerUpdateInfo {
     pub update_available: bool,
     pub published_at: Option<String>,
     pub notes: Option<String>,
+    /// 兼容旧版管理端；false 表示没有可下载的二进制安装包
     pub asset_name: Option<String>,
     pub asset_size: Option<u64>,
+    /// 兼容旧版管理端；不再支持二进制一键更新
     pub supported: bool,
+    /// 服务端升级方式，固定为 docker-compose
+    pub method: String,
+    /// 在服务器上执行的升级命令
+    pub command: String,
 }
 
 #[derive(Debug, Serialize)]
 pub struct InstallResult {
     pub version: String,
     pub message: String,
-}
-
-fn server_asset(asset: &GitHubAsset) -> bool {
-    asset.name.starts_with("furnace-server_") && asset.name.contains("linux-x64")
 }
 
 fn version_parts(version: &str) -> Vec<u64> {
@@ -62,15 +58,6 @@ fn version_newer(latest: &str, current: &str) -> bool {
     latest.resize(len, 0);
     current.resize(len, 0);
     latest > current
-}
-
-fn update_dir() -> Result<PathBuf, ApiError> {
-    let dir = std::env::var_os("FURNACE_UPDATE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/data"));
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| ApiError::internal(format!("更新目录 {} 不可写：{e}", dir.display())))?;
-    Ok(dir)
 }
 
 async fn client() -> Result<reqwest::Client, ApiError> {
@@ -99,125 +86,51 @@ async fn latest_release(http: &reqwest::Client) -> Result<GitHubRelease, ApiErro
         .map_err(|e| ApiError::bad_request(format!("解析 GitHub 发布信息失败：{e}")))
 }
 
-async fn expected_sha256(
-    http: &reqwest::Client,
-    release: &GitHubRelease,
-    asset: &str,
-) -> Result<String, ApiError> {
-    let sums = release
-        .assets
-        .iter()
-        .find(|item| item.name == "SHA256SUMS.txt")
-        .ok_or_else(|| ApiError::bad_request("最新发布缺少 SHA256SUMS.txt，无法校验安装包"))?;
-    let text = http
-        .get(&sums.browser_download_url)
-        .send()
-        .await
-        .map_err(|e| ApiError::bad_request(format!("下载校验文件失败：{e}")))?
-        .text()
-        .await
-        .map_err(|e| ApiError::bad_request(format!("读取校验文件失败：{e}")))?;
-    for line in text.lines() {
-        let mut parts = line.split_whitespace();
-        if let (Some(hash), Some(name)) = (parts.next(), parts.next())
-            && name == asset
-        {
-            return Ok(hash.to_ascii_lowercase());
-        }
-    }
-    Err(ApiError::bad_request(format!(
-        "SHA256SUMS.txt 中没有 {asset} 的校验值"
-    )))
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 pub async fn check() -> Result<Json<ServerUpdateInfo>, ApiError> {
     let http = client().await?;
     let release = latest_release(&http).await?;
     let current = env!("CARGO_PKG_VERSION").to_string();
     let latest = release.tag_name.trim_start_matches(['v', 'V']).to_string();
-    let asset = release.assets.iter().find(|asset| server_asset(asset));
-    let supported = update_dir().is_ok();
     Ok(Json(ServerUpdateInfo {
-        current_version: current.clone(),
-        latest_version: latest.clone(),
-        update_available: version_newer(&latest, &current),
+        current_version: current,
+        update_available: version_newer(&latest, env!("CARGO_PKG_VERSION")),
+        latest_version: latest,
         published_at: release.published_at,
         notes: release.body,
-        asset_name: asset.map(|item| item.name.clone()),
-        asset_size: asset.map(|item| item.size),
-        supported,
+        asset_name: None,
+        asset_size: None,
+        supported: false,
+        method: "docker-compose".into(),
+        command: COMPOSE_COMMAND.into(),
     }))
 }
 
+/// 兼容旧管理端调用；服务端已改为 Docker Compose 更新，不下载也不替换二进制。
 pub async fn install() -> Result<Json<InstallResult>, ApiError> {
-    let dir = update_dir()?;
     let http = client().await?;
     let release = latest_release(&http).await?;
-    let asset = release
-        .assets
-        .iter()
-        .find(|asset| server_asset(asset))
-        .ok_or_else(|| ApiError::bad_request("最新发布中没有收集端安装包"))?;
     let version = release.tag_name.trim_start_matches(['v', 'V']).to_string();
-
-    let expected = expected_sha256(&http, &release, &asset.name).await?;
-    let bytes = http
-        .get(&asset.browser_download_url)
-        .send()
-        .await
-        .map_err(|e| ApiError::bad_request(format!("下载收集端安装包失败：{e}")))?
-        .bytes()
-        .await
-        .map_err(|e| ApiError::bad_request(format!("读取收集端安装包失败：{e}")))?;
-    if sha256_hex(&bytes) != expected {
-        return Err(ApiError::bad_request("安装包校验失败，已取消更新"));
-    }
-    if !bytes.starts_with(&[0x7f, b'E', b'L', b'F']) {
-        return Err(ApiError::bad_request(
-            "安装包不是 Linux 可执行文件，已取消更新",
-        ));
-    }
-
-    let next = dir.join("furnace-server.next");
-    let target = dir.join("furnace-server");
-    std::fs::write(&next, &bytes)
-        .map_err(|e| ApiError::internal(format!("写入安装包失败：{e}")))?;
-    set_executable(&next)?;
-    std::fs::write(dir.join("furnace-server.restart"), version.as_bytes())
-        .map_err(|e| ApiError::internal(format!("写入重启标记失败：{e}")))?;
-    std::fs::rename(&next, &target)
-        .map_err(|e| ApiError::internal(format!("替换服务端程序失败：{e}")))?;
-
-    // 先让 axum 把响应发出去，再退出；entrypoint 看到重启标记会拉起新二进制。
-    tokio::spawn(async {
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        std::process::exit(0);
-    });
-
     Ok(Json(InstallResult {
         version,
-        message: "安装包已替换，收集端正在重启".into(),
+        message: format!("收集端请通过 Docker Compose 更新：{COMPOSE_COMMAND}"),
     }))
 }
 
-#[cfg(unix)]
-fn set_executable(path: &Path) -> Result<(), ApiError> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| ApiError::internal(format!("设置执行权限失败：{e}")))
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[cfg(not(unix))]
-fn set_executable(_path: &Path) -> Result<(), ApiError> {
-    Err(ApiError::bad_request("当前平台不支持收集端自动更新"))
+    #[test]
+    fn 版本号比较() {
+        assert!(version_newer("v0.1.8", "0.1.7"));
+        assert!(!version_newer("0.1.7", "v0.1.7"));
+        assert!(!version_newer("v0.1.7", "0.1.8"));
+        assert!(version_newer("0.2.0", "0.1.9"));
+    }
+
+    #[test]
+    fn 版本号解析忽略非法片段() {
+        assert_eq!(version_parts("v0.1.8+build"), vec![0, 1, 8, 0]);
+        assert_eq!(version_parts("0.1.8-rc1"), vec![0, 1, 8, 1]);
+    }
 }

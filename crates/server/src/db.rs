@@ -918,6 +918,43 @@ fn validate_telemetry(payload: &TelemetryPayload) -> Result<(), ApiError> {
     if payload.network.len() > 256 || payload.disks.len() > 64 {
         return Err(ApiError::bad_request("磁盘或网卡数量异常"));
     }
+    if payload.gpus.len() > 16 {
+        return Err(ApiError::bad_request("显卡数量异常"));
+    }
+    if payload
+        .gpus
+        .iter()
+        .any(|gpu| gpu.name.chars().count() > 256)
+    {
+        return Err(ApiError::bad_request("显卡名称过长"));
+    }
+    let gpu_usage = payload.gpus.iter().filter_map(|gpu| gpu.usage_percent);
+    if gpu_usage
+        .into_iter()
+        .any(|value| !value.is_finite() || !(0.0..=100.0).contains(&value))
+    {
+        return Err(ApiError::bad_request("显卡使用率必须在 0–100 之间"));
+    }
+    if let Some(interval) = payload.sampling_interval_seconds
+        && !(1..=86_400).contains(&interval)
+    {
+        return Err(ApiError::bad_request("采样间隔超出允许范围"));
+    }
+    if let Some(battery) = &payload.battery {
+        for power in [battery.charge_power_w, battery.discharge_power_w]
+            .into_iter()
+            .flatten()
+        {
+            if !power.is_finite() || !(0.0..=10_000.0).contains(&power) {
+                return Err(ApiError::bad_request("电池功率超出允许范围"));
+            }
+        }
+        if let Some(percent) = battery.charge_percent
+            && (!percent.is_finite() || !(0.0..=100.0).contains(&percent))
+        {
+            return Err(ApiError::bad_request("电池电量必须在 0–100 之间"));
+        }
+    }
     if payload
         .network
         .iter()
