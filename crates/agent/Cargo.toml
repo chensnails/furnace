@@ -10,7 +10,7 @@ repository.workspace = true
 chrono = { version = "0.4.45", features = ["serde"] }
 furnace-protocol = { path = "../protocol" }
 hwinfo = { path = "../hwinfo" }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls", "system-proxy", "charset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "signal", "time"] }

@@ -247,8 +247,11 @@ fn collapse_client_versions(connection: &Connection, client_id: &str) -> Result<
         })?
         .collect::<Result<Vec<_>, _>>()?;
     let mut kept: Vec<(i64, UploadPayload, String)> = Vec::new();
+    // 解析失败的历史快照保留原样，不能因为版本升级引入新字段就把它们删掉
+    let mut unparsable: Vec<i64> = Vec::new();
     for (id, payload_json) in &rows {
         let Ok(payload) = serde_json::from_str::<UploadPayload>(payload_json) else {
+            unparsable.push(*id);
             continue;
         };
         let hash = serials_hash(&payload);
@@ -273,7 +276,8 @@ fn collapse_client_versions(connection: &Connection, client_id: &str) -> Result<
         )?;
         previous = Some(payload);
     }
-    let keep: BTreeSet<i64> = kept.iter().map(|(id, _, _)| *id).collect();
+    let mut keep: BTreeSet<i64> = kept.iter().map(|(id, _, _)| *id).collect();
+    keep.extend(unparsable);
     for (id, _) in &rows {
         if !keep.contains(id) {
             connection.execute("DELETE FROM snapshots WHERE id = ?1", params![id])?;
@@ -288,9 +292,10 @@ fn collapse_client_versions(connection: &Connection, client_id: &str) -> Result<
 }
 
 pub fn validate_payload(payload: &UploadPayload) -> Result<(), ApiError> {
-    if payload.schema_version != SCHEMA_VERSION {
+    // 接受更早的 schema（滚动升级时老客户端还能上报），拒绝未来版本
+    if payload.schema_version == 0 || payload.schema_version > SCHEMA_VERSION {
         return Err(ApiError::bad_request(format!(
-            "不支持的 schema_version：{}（当前支持 {}）",
+            "不支持的 schema_version：{}（当前支持 1..={}）",
             payload.schema_version, SCHEMA_VERSION
         )));
     }

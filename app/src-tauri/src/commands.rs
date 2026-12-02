@@ -313,6 +313,11 @@ pub fn export_png(app: AppHandle, id: String, png_base64: String) -> Result<Stri
     let data = png_base64
         .split_once(',')
         .map_or(png_base64.as_str(), |(_, b)| b);
+    // 上限 20 MiB（base64 膨胀约 4/3，这里按解码前长度先挡一次），避免异常输入撑爆内存
+    const MAX_BASE64: usize = 28 * 1024 * 1024;
+    if data.len() > MAX_BASE64 {
+        return Err("图片数据过大".into());
+    }
     let bytes = decode_base64(data).ok_or("图片数据格式不对")?;
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("图片数据不是 PNG".into());
@@ -419,9 +424,13 @@ fn is_exported_file(file: &Path, export_dir: &Path) -> bool {
 #[cfg(windows)]
 fn reveal(file: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
-    // canonicalize 在 Windows 上带 `\\?\` 前缀,explorer 不认,去掉
+    // canonicalize 在 Windows 上带 `\\?\` 前缀,explorer 不认,去掉;
+    // UNC 路径的形式是 `\\?\UNC\server\share`,要还原成 `\\server\share` 才能打开
     let text = file.to_string_lossy();
-    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    let text = match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(&text).to_string(),
+    };
     // 自己拼引号:标准库会把整个参数连 /select 一起加引号,explorer 就认不出 /select 了;
     // 路径里的空格、逗号都包在引号里
     std::process::Command::new("explorer")

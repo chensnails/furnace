@@ -8,6 +8,27 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const TELEMETRY_SCHEMA_VERSION: u32 = 1;
 
+/// 解析版本号用于比较：去掉 `v` 前缀与 `+构建元数据`、`-预发布`后缀，只比较数字主版本。
+/// 两端共用同一套逻辑，避免桌面端与服务端判断不一致。
+pub fn version_parts(version: &str) -> Vec<u64> {
+    let core = version.trim_start_matches(['v', 'V']);
+    let core = core.split('+').next().unwrap_or(core);
+    let core = core.split('-').next().unwrap_or(core);
+    core.split('.')
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+/// `latest` 是否比 `current` 新；段数不同时按 0 补齐。
+pub fn version_newer(latest: &str, current: &str) -> bool {
+    let mut latest = version_parts(latest);
+    let mut current = version_parts(current);
+    let len = latest.len().max(current.len());
+    latest.resize(len, 0);
+    current.resize(len, 0);
+    latest > current
+}
+
 #[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct UploadPayload {
     pub schema_version: u32,
@@ -200,7 +221,10 @@ pub fn serials_fingerprint(payload: &UploadPayload) -> Value {
 /// 规范化序列号用于比较与展示：保留带序列号的部件名称，
 /// 去掉采集时间/耗时/错误和无序列号的占位项，并排序数组。
 pub fn normalize_serials(payload: &UploadPayload) -> Value {
-    let mut value = serde_json::to_value(&payload.serials).expect("序列号信息必须可序列化");
+    // 纯内存序列化理论上不会失败；真失败时返回 Null，不让整个上报流程 panic。
+    let Ok(mut value) = serde_json::to_value(&payload.serials) else {
+        return Value::Null;
+    };
     // 先清洗再过滤：老客户端采到的 USB 序列号尾部可能带不可见控制字符，
     // 不清掉既会显示成方框，也会和新采集的干净序列号误判为不同。
     sanitize_strings(&mut value);
@@ -547,5 +571,25 @@ mod tests {
         clean.serials.disks = vec![disk("Kingston DataTraveler 3.0", "0000000005")];
         assert_eq!(serials_fingerprint(&dirty), serials_fingerprint(&clean));
         assert!(diff_serials(&dirty, &clean).is_empty());
+    }
+
+    #[test]
+    fn 版本号比较() {
+        assert!(version_newer("v0.1.8", "0.1.7"));
+        assert!(!version_newer("0.1.7", "v0.1.7"));
+        assert!(!version_newer("v0.1.7", "0.1.8"));
+        assert!(version_newer("0.2.0", "0.1.9"));
+        // 段数不同按 0 补齐
+        assert!(!version_newer("0.1.8", "0.1.8.0"));
+        assert!(version_newer("0.1.8.1", "0.1.8"));
+    }
+
+    #[test]
+    fn 版本号解析忽略预发布与构建元数据() {
+        assert_eq!(version_parts("v0.1.8+build"), vec![0, 1, 8]);
+        assert_eq!(version_parts("0.1.8-rc1"), vec![0, 1, 8]);
+        // 预发布与构建元数据都不高于同一主版本的正式版
+        assert!(!version_newer("0.1.8-rc1", "0.1.8"));
+        assert!(!version_newer("0.1.8+build.5", "0.1.8"));
     }
 }

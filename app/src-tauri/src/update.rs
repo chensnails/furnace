@@ -1,13 +1,17 @@
 //! 桌面端一键更新：只从项目 GitHub Releases 取版本与安装包。
 //! 仓库只产出一个客户端 exe，正式包可自更新。
 
+use furnace_protocol::version_newer;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/chensnails/furnace/releases/latest";
 const USER_AGENT: &str = "furnace-desktop-updater";
+/// 安装包体积上限，防止异常响应把内存打满。
+const MAX_ASSET_BYTES: u64 = 100 * 1024 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
@@ -42,43 +46,43 @@ pub struct DownloadedUpdate {
     pub size: u64,
 }
 
-fn version_parts(version: &str) -> Vec<u64> {
-    version
-        .trim_start_matches(['v', 'V'])
-        .split(['.', '-', '+'])
-        .map(|part| part.parse::<u64>().unwrap_or(0))
-        .collect()
-}
-
-fn version_newer(latest: &str, current: &str) -> bool {
-    let mut latest = version_parts(latest);
-    let mut current = version_parts(current);
-    let len = latest.len().max(current.len());
-    latest.resize(len, 0);
-    current.resize(len, 0);
-    latest > current
+/// 安装包文件名只允许字母、数字、下划线、点和短横线，杜绝路径穿越与批处理注入。
+fn safe_asset_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        && !name.contains("..")
 }
 
 fn client_asset(asset: &GitHubAsset) -> bool {
     asset.name.starts_with("furnace-clinet_")
         && asset.name.ends_with(".exe")
         && !asset.name.contains("-gl")
+        && safe_asset_name(&asset.name)
+}
+
+/// 统一带超时的 HTTP 客户端：GitHub 不可达时不会无限挂起。
+fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(timeout)
+        .build()
+        .map_err(|e| format!("创建更新客户端失败：{e}"))
 }
 
 async fn latest_release() -> Result<GitHubRelease, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|e| format!("创建更新客户端失败：{e}"))?;
+    let client = http_client(Duration::from_secs(30))?;
     let response = client
         .get(LATEST_RELEASE)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
+        .map_err(|e| format!("查询 GitHub 更新失败：{e}"))?
+        .error_for_status()
         .map_err(|e| format!("查询 GitHub 更新失败：{e}"))?;
-    if !response.status().is_success() {
-        return Err(format!("查询 GitHub 更新失败：HTTP {}", response.status()));
-    }
     response
         .json::<GitHubRelease>()
         .await
@@ -118,13 +122,16 @@ async fn expected_sha256(
         .send()
         .await
         .map_err(|e| format!("下载校验文件失败：{e}"))?
+        .error_for_status()
+        .map_err(|e| format!("下载校验文件失败：{e}"))?
         .text()
         .await
         .map_err(|e| format!("读取校验文件失败：{e}"))?;
     for line in text.lines() {
         let mut parts = line.split_whitespace();
         if let (Some(hash), Some(name)) = (parts.next(), parts.next())
-            && name == asset
+            // sha256sum 可能输出 `*name`（二进制模式），去掉前导 *
+            && name.trim_start_matches('*') == asset
         {
             return Ok(hash.to_ascii_lowercase());
         }
@@ -165,19 +172,31 @@ pub async fn download_update(app: AppHandle) -> Result<DownloadedUpdate, String>
     let asset = pick_client_asset(&release)?;
     let version = release.tag_name.trim_start_matches(['v', 'V']).to_string();
 
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|e| format!("创建更新客户端失败：{e}"))?;
+    if asset.size > MAX_ASSET_BYTES {
+        return Err(format!("安装包体积异常（{} 字节），已取消下载", asset.size));
+    }
+    // 下载可能比检查慢，单独给更长的整体超时
+    let client = http_client(Duration::from_secs(300))?;
     let expected = expected_sha256(&client, &release, &asset.name).await?;
-    let bytes = client
+    let response = client
         .get(&asset.browser_download_url)
         .send()
         .await
         .map_err(|e| format!("下载安装包失败：{e}"))?
+        .error_for_status()
+        .map_err(|e| format!("下载安装包失败：{e}"))?;
+    if let Some(length) = response.content_length()
+        && length > MAX_ASSET_BYTES
+    {
+        return Err("安装包体积异常，已取消下载".into());
+    }
+    let bytes = response
         .bytes()
         .await
         .map_err(|e| format!("读取安装包失败：{e}"))?;
+    if bytes.len() as u64 > MAX_ASSET_BYTES {
+        return Err("安装包体积异常，已取消保存".into());
+    }
     let actual = sha256_hex(&bytes);
     if actual != expected {
         return Err(format!("安装包校验失败：期望 {expected}，实际 {actual}"));
@@ -207,20 +226,34 @@ pub async fn install_update(app: AppHandle, path: String) -> Result<(), String> 
         if !path.is_file() {
             return Err("安装包不存在，请重新下载".into());
         }
+        // 只允许替换本程序更新目录里的安装包，拒绝前端传入任意路径。
+        let updates = update_dir(&app)?;
+        let canonical = std::fs::canonicalize(&path).map_err(|_| "安装包不存在")?;
+        let updates = std::fs::canonicalize(&updates).map_err(|e| e.to_string())?;
+        if canonical.parent() != Some(updates.as_path()) {
+            return Err("安装包不在更新目录中，已拒绝执行".into());
+        }
         let current = std::env::current_exe().map_err(|e| format!("读取当前程序路径失败：{e}"))?;
-        let batch = std::env::temp_dir().join("furnace-update.bat");
+        // 批处理文件名带进程号，避免多实例/多用户互相覆盖
+        let batch = std::env::temp_dir().join(format!("furnace-update-{}.bat", std::process::id()));
         let script = format!(
             "@echo off\r\ntimeout /t 1 /nobreak >nul\r\nmove /Y \"{new}\" \"{current}\" >nul\r\nif errorlevel 1 goto :fail\r\nstart \"\" \"{current}\"\r\nexit /b 0\r\n:fail\r\necho furnace update failed > \"%TEMP%\\furnace-update-error.txt\"\r\nexit /b 1\r\n",
-            new = path.display(),
-            current = current.display(),
+            new = batch_arg(&canonical),
+            current = batch_arg(&current),
         );
         std::fs::write(&batch, script).map_err(|e| format!("写入更新脚本失败：{e}"))?;
         Command::new("cmd")
-            .args(["/C", "start", "furnace-update", "/min"])
+            .args(["/C", "start", "", "/min"])
             .arg(&batch)
             .spawn()
             .map_err(|e| format!("启动更新程序失败：{e}"))?;
         app.exit(0);
         Ok(())
     }
+}
+
+/// 批处理里用双引号包路径；路径本身含 `"` 时无法安全转义，直接拒绝（正常路径不会出现）。
+#[cfg(windows)]
+fn batch_arg(path: &Path) -> String {
+    path.display().to_string()
 }

@@ -156,9 +156,16 @@ fn query_frequency(
 
 fn ssid_text(ssid: &DOT11_SSID) -> Option<String> {
     let len = ssid.uSSIDLength.min(ssid.ucSSID.len() as u32) as usize;
-    parse::clean_opt(Some(
-        String::from_utf8_lossy(&ssid.ucSSID[..len]).into_owned(),
-    ))
+    let bytes = &ssid.ucSSID[..len];
+    // 优先按 UTF-8 解；老路由器常把中文 SSID 按 GBK 写，UTF-8 失败时再按 GBK 兜底
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => {
+            let (decoded, _, _) = encoding_rs::GBK.decode(bytes);
+            decoded.into_owned()
+        }
+    };
+    parse::clean_opt(Some(text))
 }
 
 fn rate_mbps(kbps: u32) -> Option<f64> {

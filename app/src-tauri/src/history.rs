@@ -77,8 +77,9 @@ pub fn save(app: &AppHandle, record: &mut BenchRecord) -> Result<(), String> {
     Err("同一秒的记录太多".into())
 }
 
-/// 全部记录,新的在前。读不了的文件跳过。
+/// 全部记录,新的在前。读不了的文件跳过，但会记录数量便于排查。
 pub fn list(app: &AppHandle) -> Result<Vec<BenchRecord>, String> {
+    let mut skipped = 0_usize;
     let mut records: Vec<BenchRecord> = std::fs::read_dir(dir(app)?)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -87,9 +88,20 @@ pub fn list(app: &AppHandle) -> Result<Vec<BenchRecord>, String> {
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("json"))
         })
-        .filter_map(|e| std::fs::read(e.path()).ok())
-        .filter_map(|b| serde_json::from_slice(&b).ok())
+        .filter_map(|e| {
+            let bytes = std::fs::read(e.path()).ok()?;
+            match serde_json::from_slice(&bytes) {
+                Ok(record) => Some(record),
+                Err(_) => {
+                    skipped += 1;
+                    None
+                }
+            }
+        })
         .collect();
+    if skipped > 0 {
+        eprintln!("警告：{skipped} 条历史记录无法解析，已跳过（文件仍在磁盘上）");
+    }
     records.sort_by(|a, b| b.id.cmp(&a.id));
     Ok(records)
 }

@@ -898,13 +898,14 @@
     return wrap;
   }
 
+  // 与桌面端 fmtCache 同格式：`L1 数据 16 × 48 KB`
   function cacheLabel(cache) {
     const sizeKb = Number(cache.size_kb);
     if (!Number.isFinite(sizeKb) || sizeKb <= 0) return null;
-    const size = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(sizeKb % 1024 ? 1 : 0)} MB` : `${sizeKb} KB`;
-    const kind = cache.kind && cache.kind !== "统一" ? ` ${cache.kind}` : "";
-    const count = Number(cache.count) > 1 ? ` × ${cache.count}` : "";
-    return `L${cache.level}${kind} ${size}${count}`;
+    const size = sizeKb >= 1024 && sizeKb % 1024 === 0 ? `${sizeKb / 1024} MB` : `${sizeKb} KB`;
+    const kind = cache.kind || "统一";
+    const count = Number.isFinite(Number(cache.count)) ? Number(cache.count) : 1;
+    return `L${cache.level} ${kind} ${count} × ${size}`;
   }
 
   // 各分区合计的(已用, 总)字节数;有分区空间数据时才显示
@@ -1204,31 +1205,40 @@
     }
     summary.hidden = chipCount === 0;
 
-    sections.append(hardwareCard("系统与整机", {
-      changes: changesFor("hardware.os", "hardware.computer", "app_version"),
+    sections.append(hardwareCard("系统", {
+      changes: changesFor("hardware.os", "app_version"),
       body: hardwareGrid([
+        ["版本", os.name],
+        ["功能更新", os.display_version],
+        ["内部版本", os.build],
+        ["位数", os.arch],
         ["主机名", os.hostname],
-        ["操作系统", os.name],
-        ["功能更新版本", os.display_version],
-        ["系统内部版本", os.build],
-        ["系统架构", os.arch],
-        ["系统安装日期", os.install_date],
-        ["整机制造商", computer.manufacturer],
-        ["整机型号", computer.model],
+        ["安装日期", os.install_date],
         ["采集时间", hardware.collected_at],
         ["采集耗时", Number.isFinite(Number(hardware.elapsed_ms)) ? `${hardware.elapsed_ms} ms` : null],
         ["客户端版本", payload.app_version],
       ]),
     }));
 
+    // 整机型号只有品牌机 / 笔记本才有，与桌面端一样单独成块
+    if (computer.manufacturer || computer.model) {
+      sections.append(hardwareCard("整机", {
+        changes: changesFor("hardware.computer"),
+        body: hardwareGrid([
+          ["厂商", computer.manufacturer],
+          ["型号", computer.model],
+        ]),
+      }));
+    }
+
     if (cpu.name || cpu.vendor || (cpu.caches || []).length) {
       const body = document.createDocumentFragment();
       body.append(hardwareGrid([
-        ["处理器", cpu.name],
+        ["型号", cpu.name],
         ["厂商", cpu.vendor],
-        ["核心 / 线程", cpu.cores || cpu.threads ? `${cpu.cores || "—"} / ${cpu.threads || "—"}` : null],
-        ["基准频率", cpu.base_mhz ? `${cpu.base_mhz} MHz` : null],
-        ["最高频率", cpu.max_mhz ? `${cpu.max_mhz} MHz` : null],
+        ["核心 / 线程", cpu.cores || cpu.threads ? `${cpu.cores || "未知"} 核 / ${cpu.threads || "未知"} 线程` : null],
+        ["基础频率", formatFrequency(cpu.base_mhz)],
+        ["最大频率", formatFrequency(cpu.max_mhz)],
         ["插槽", cpu.socket],
       ]));
       if ((cpu.caches || []).length) body.append(hardwareTags("缓存", cpu.caches.map(cacheLabel)));
@@ -1237,13 +1247,12 @@
     }
 
     if (board.manufacturer || board.product || board.bios_version) {
-      sections.append(hardwareCard("主板与 BIOS", {
+      sections.append(hardwareCard("主板", {
         changes: changesFor("hardware.motherboard"),
         body: hardwareGrid([
-          ["主板制造商", board.manufacturer],
-          ["主板型号", board.product],
-          ["BIOS 厂商", board.bios_vendor],
-          ["BIOS 版本", board.bios_version],
+          ["厂商", board.manufacturer],
+          ["型号", board.product],
+          ["BIOS", [board.bios_vendor, board.bios_version].filter(Boolean).join(" ") || null],
           ["BIOS 日期", board.bios_date],
         ]),
       }));
@@ -1254,17 +1263,18 @@
       const body = document.createDocumentFragment();
       body.append(hardwareGrid([
         ["总容量", memory.total_bytes ? formatBytes(memory.total_bytes) : null],
-        ["通道", memory.channels],
+        // 通道是推测值，与桌面端一样标注
+        ["通道", memory.channels ? `${memory.channels}(推测)` : null],
       ]));
       if (modules.length) {
         body.append(hardwareTable(
-          ["插槽", "容量", "类型", "标称速率", "实际速率", "厂商", "型号"],
+          ["插槽", "容量", "类型", "运行速率", "标称速率", "厂商", "型号"],
           modules.map((module) => [
             module.slot,
             module.capacity_bytes ? formatBytes(module.capacity_bytes) : null,
             module.kind,
-            module.rated_mts ? `${module.rated_mts} MT/s` : null,
             module.configured_mts ? `${module.configured_mts} MT/s` : null,
+            module.rated_mts ? `${module.rated_mts} MT/s` : null,
             module.manufacturer,
             module.part_number,
           ]),
@@ -1280,7 +1290,9 @@
         const head = element("div", "hw-item-head");
         head.append(element("strong", "", gpu.name || "未知显卡"), element("span", "badge", gpu.vendor || "显卡"));
         item.append(head, hardwareGrid([
-          ["显存", gpu.vram_bytes ? formatBytes(gpu.vram_bytes) : null],
+          ["型号", gpu.name],
+          ["厂商", gpu.vendor],
+          ["显存", gpu.vram_bytes ? formatGpuMemory(gpu.vram_bytes) : null],
           ["驱动版本", gpu.driver_version],
           ["驱动日期", gpu.driver_date],
         ]));
@@ -1374,13 +1386,14 @@
           }
           const temperature = known(h.temperature_celsius);
           if (temperature !== null) grid.append(healthMetric("当前温度", `${temperature} °C`, temperature >= 50 ? "warn" : ""));
-          if (!grid.childElementCount) grid.append(healthMetric("健康来源", h.source || "未知"));
+          if (h.source) grid.append(healthMetric("健康来源", h.source));
+          if (!grid.childElementCount) grid.append(healthMetric("健康来源", "未知"));
           item.append(head, grid);
           healthList.append(item);
         }
         body.append(healthList);
       }
-      sections.append(hardwareCard("磁盘", {
+      sections.append(hardwareCard("硬盘", {
         badge: `${disks.length} 块`,
         changes: changesFor("hardware.disks"),
         body,
@@ -1416,29 +1429,36 @@
           element("span", `badge${adapter.connected ? " hw-connected" : ""}`, adapter.connected ? "已连接" : "未连接"),
         );
         item.append(head, hardwareGrid([
-          ["连接速率", adapter.speed_mbps ? `${adapter.speed_mbps} Mbps` : null],
-          ["MAC 地址", adapter.mac_address],
+          ["名称", adapter.name],
+          ["状态", adapter.connected ? "已连接" : "未连接"],
+          ["速率", adapter.connected ? formatMbps(adapter.speed_mbps) : "未连接"],
           ["IP 地址", (adapter.ip_addresses || []).join(", ") || null],
+          ["MAC 地址", adapter.mac_address],
         ]));
         if (adapter.wifi) {
           const wifi = adapter.wifi;
+          const band = wifiBand(wifi.frequency_mhz);
+          const channelParts = [];
+          if (wifi.channel) channelParts.push(`信道 ${wifi.channel}`);
+          if (wifi.frequency_mhz) channelParts.push(`${wifi.frequency_mhz} MHz`);
+          if (band) channelParts.push(band);
           item.append(hardwareTags("无线", [
-            wifi.ssid ? `SSID ${wifi.ssid}` : null,
-            wifi.channel ? `信道 ${wifi.channel}` : null,
-            wifi.frequency_mhz ? `${wifi.frequency_mhz} MHz` : null,
+            wifi.ssid ? `Wi-Fi ${wifi.ssid}` : null,
+            channelParts.length ? channelParts.join(" · ") : null,
             Number.isFinite(Number(wifi.signal_percent)) ? `信号 ${wifi.signal_percent}%` : null,
-            wifi.rx_mbps ? `收 ${wifi.rx_mbps} Mbps` : null,
-            wifi.tx_mbps ? `发 ${wifi.tx_mbps} Mbps` : null,
+            wifi.rx_mbps || wifi.tx_mbps
+              ? [wifi.rx_mbps ? `接收 ${formatMbps(wifi.rx_mbps)}` : null, wifi.tx_mbps ? `发送 ${formatMbps(wifi.tx_mbps)}` : null].filter(Boolean).join(" · ")
+              : null,
           ]));
         }
         body.append(item);
       }
-      sections.append(hardwareCard("网络", { badge: `${networks.length} 个`, changes: changesFor("hardware.network"), body }));
+      sections.append(hardwareCard("网卡", { badge: `${networks.length} 个`, changes: changesFor("hardware.network"), body }));
     }
 
     const audioNames = audio.map((device) => device.name).filter(Boolean);
     if (audioNames.length) {
-      sections.append(hardwareCard("音频设备", { changes: changesFor("hardware.audio"), body: hardwareTags("", audioNames) }));
+      sections.append(hardwareCard("声卡", { changes: changesFor("hardware.audio"), body: hardwareTags("", audioNames) }));
     }
 
     if (hardware.battery) {
@@ -1453,11 +1473,12 @@
         badge: Number.isFinite(wear) ? `损耗 ${wear.toFixed(1)}%` : undefined,
         changes: changesFor("hardware.battery"),
         body: hardwareGrid([
-          ["电池名称", battery.name],
-          ["设计容量", Number(battery.design_mwh) > 0 ? `${(battery.design_mwh / 1000).toFixed(1)} Wh` : null],
-          ["满充容量", Number(battery.full_mwh) > 0 ? `${(battery.full_mwh / 1000).toFixed(1)} Wh` : null],
+          ["名称", battery.name],
+          // 与桌面端一致用 mWh
+          ["设计容量", battery.design_mwh != null ? `${battery.design_mwh} mWh` : null],
+          ["满充容量", battery.full_mwh != null ? `${battery.full_mwh} mWh` : null],
           ["损耗", Number.isFinite(wear) ? `${wear.toFixed(1)}%` : null],
-          ["当前状态", stateText],
+          ["状态", stateText],
           ["充电功率", power(battery.charge_power_w)],
           ["放电功率", power(battery.discharge_power_w)],
         ]),
@@ -1470,19 +1491,19 @@
         open: false,
         changes: changesFor("hardware.installed_programs"),
         body: hardwareTable(
-          ["名称", "版本", "发布者", "安装日期"],
+          ["名称", "版本", "厂商", "安装日期"],
           programs.map((program) => [program.name, program.version, program.publisher, program.installed_on]),
         ),
       }));
     }
 
     if (hotfixes.length) {
-      sections.append(hardwareCard("Windows 更新", {
+      sections.append(hardwareCard("系统更新", {
         badge: `${hotfixes.length} 项`,
         open: false,
         changes: changesFor("hardware.hotfixes"),
         body: hardwareTable(
-          ["补丁编号", "描述", "安装日期"],
+          ["补丁编号", "说明", "安装日期"],
           hotfixes.map((hotfix) => [hotfix.id, hotfix.description, hotfix.installed_on]),
         ),
       }));
@@ -1577,31 +1598,63 @@
     return Number.isFinite(number) && number > 0 ? `${number.toFixed(0)} °C` : "—";
   }
 
-  function formatBytes(value) {
-    let number = Number(value);
-    if (!Number.isFinite(number) || number < 0) return "—";
-    const units = ["B", "KB", "MB", "GB", "TB"];
-    let unit = 0;
-    while (number >= 1024 && unit < units.length - 1) {
-      number /= 1024;
-      unit += 1;
-    }
-    return `${number >= 100 || unit === 0 ? number.toFixed(0) : number.toFixed(1)} ${units[unit]}`;
-  }
-
-  // 硬盘容量/写入量按厂商标称的十进制单位，口径与桌面客户端 fmtDecimal 一致。
-  function formatDecimalBytes(value) {
+  // 与桌面客户端 fmtBinary / fmtDecimal 完全同一口径：
+  // 先按显示口径取整再判断进位，1023.96 MB 进成 1 GB，不会显示成 1024 MB
+  function formatScaled(value, base) {
     let number = Number(value);
     if (!Number.isFinite(number) || number < 0) return "—";
     const units = ["B", "KB", "MB", "GB", "TB"];
     let unit = 0;
     const shown = () => (number >= 100 ? Math.round(number) : Math.round(number * 10) / 10);
-    while (shown() >= 1000 && unit < units.length - 1) {
-      number /= 1000;
+    while (shown() >= base && unit < units.length - 1) {
+      number /= base;
       unit += 1;
     }
     const rounded = shown();
     return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)} ${units[unit]}`;
+  }
+
+  function formatBytes(value) {
+    return formatScaled(value, 1024);
+  }
+
+  // 硬盘容量/写入量按厂商标称的十进制单位
+  function formatDecimalBytes(value) {
+    return formatScaled(value, 1000);
+  }
+
+  // CPU 频率：与桌面端一致，换算成 GHz 保留两位
+  function formatFrequency(mhz) {
+    const number = Number(mhz);
+    if (!Number.isFinite(number) || number <= 0) return null;
+    return `${(number / 1000).toFixed(2)} GHz`;
+  }
+
+  // 网卡 / Wi-Fi 速率：1000 Mbps 及以上换算成 Gbps
+  function formatMbps(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number <= 0) return null;
+    if (number < 1000) return `${Number(number.toFixed(1))} Mbps`;
+    return `${Number((number / 1000).toFixed(2))} Gbps`;
+  }
+
+  // 显存：与桌面端 fmtVram 一致，1 GB 以上四舍五入到整 GB
+  function formatGpuMemory(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < 0) return "—";
+    const gib = number / 1024 ** 3;
+    if (gib < 1) return formatBytes(number);
+    return `${Math.round(gib)} GB`;
+  }
+
+  // 与桌面端 wifiBand 相同的频段判断
+  function wifiBand(mhz) {
+    const value = Number(mhz);
+    if (!Number.isFinite(value)) return null;
+    if (value >= 2400 && value <= 2500) return "2.4 GHz";
+    if (value >= 4900 && value <= 5900) return "5 GHz";
+    if (value >= 5925 && value <= 7125) return "6 GHz";
+    return null;
   }
 
   function formatRate(value) {

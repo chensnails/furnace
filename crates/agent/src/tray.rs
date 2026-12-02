@@ -1,4 +1,4 @@
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{
@@ -90,6 +90,8 @@ pub fn run() -> Result<(), String> {
 
 fn single_instance() -> Result<Option<HANDLE>, String> {
     let name = wide("Local\\FurnaceAgentTray");
+    // 成功路径的 LastError 未定义，先清零，避免读到之前调用遗留的 183 误判为已在运行
+    unsafe { windows::Win32::Foundation::SetLastError(ERROR_SUCCESS) };
     let handle = unsafe { CreateMutexW(None, false, PCWSTR(name.as_ptr())) }
         .map_err(|error| format!("创建托盘互斥量失败：{error}"))?;
     if std::io::Error::last_os_error().raw_os_error() == Some(183) {

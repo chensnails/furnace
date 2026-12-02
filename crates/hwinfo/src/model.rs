@@ -7,11 +7,18 @@ pub struct HardwareInfo {
     /// 整机型号(品牌机、笔记本才有意义;组装机通常是占位符,为 None)
     #[serde(default)]
     pub computer: Option<Computer>,
+    // 以下字段都可能因版本更早而缺失，补默认值保证旧快照仍能反序列化
+    #[serde(default)]
     pub cpu: Option<Cpu>,
+    #[serde(default)]
     pub motherboard: Option<Motherboard>,
+    #[serde(default)]
     pub memory: Option<Memory>,
+    #[serde(default)]
     pub gpus: Vec<Gpu>,
+    #[serde(default)]
     pub disks: Vec<Disk>,
+    #[serde(default)]
     pub displays: Vec<Display>,
     /// 物理网卡(不含虚拟网卡)
     #[serde(default)]
@@ -19,6 +26,7 @@ pub struct HardwareInfo {
     /// 声卡(不含虚拟声卡)
     #[serde(default)]
     pub audio: Vec<AudioDevice>,
+    #[serde(default)]
     pub os: Option<Os>,
     /// 已安装程序(注册表 Uninstall 项,不触发 MSI 自修复)
     #[serde(default)]
@@ -27,12 +35,16 @@ pub struct HardwareInfo {
     #[serde(default)]
     pub hotfixes: Vec<WindowsHotfix>,
     /// 台式机没有电池,为 `None`
+    #[serde(default)]
     pub battery: Option<Battery>,
     /// 采集失败的项和原因
+    #[serde(default)]
     pub errors: Vec<CollectError>,
     /// 采集时间(本地时间,`YYYY-MM-DD HH:MM:SS`)
+    #[serde(default)]
     pub collected_at: String,
     /// 采集耗时(毫秒)
+    #[serde(default)]
     pub elapsed_ms: u64,
 }
 

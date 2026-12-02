@@ -6,7 +6,9 @@
 
 use crate::error::ApiError;
 use axum::Json;
+use furnace_protocol::version_newer;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 
 const LATEST_RELEASE: &str = "https://api.github.com/repos/chensnails/furnace/releases/latest";
 const COMPOSE_COMMAND: &str =
@@ -43,26 +45,11 @@ pub struct InstallResult {
     pub message: String,
 }
 
-fn version_parts(version: &str) -> Vec<u64> {
-    version
-        .trim_start_matches(['v', 'V'])
-        .split(['.', '-', '+'])
-        .map(|part| part.parse::<u64>().unwrap_or(0))
-        .collect()
-}
-
-fn version_newer(latest: &str, current: &str) -> bool {
-    let mut latest = version_parts(latest);
-    let mut current = version_parts(current);
-    let len = latest.len().max(current.len());
-    latest.resize(len, 0);
-    current.resize(len, 0);
-    latest > current
-}
-
 async fn client() -> Result<reqwest::Client, ApiError> {
     reqwest::Client::builder()
         .user_agent("furnace-server-updater")
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| ApiError::internal(format!("创建更新客户端失败：{e}")))
 }
@@ -73,13 +60,9 @@ async fn latest_release(http: &reqwest::Client) -> Result<GitHubRelease, ApiErro
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
+        .map_err(|e| ApiError::bad_request(format!("查询 GitHub 更新失败：{e}")))?
+        .error_for_status()
         .map_err(|e| ApiError::bad_request(format!("查询 GitHub 更新失败：{e}")))?;
-    if !response.status().is_success() {
-        return Err(ApiError::bad_request(format!(
-            "查询 GitHub 更新失败：HTTP {}",
-            response.status()
-        )));
-    }
     response
         .json::<GitHubRelease>()
         .await
@@ -130,7 +113,8 @@ mod tests {
 
     #[test]
     fn 版本号解析忽略非法片段() {
-        assert_eq!(version_parts("v0.1.8+build"), vec![0, 1, 8, 0]);
-        assert_eq!(version_parts("0.1.8-rc1"), vec![0, 1, 8, 0]);
+        use furnace_protocol::version_parts;
+        assert_eq!(version_parts("v0.1.8+build"), vec![0, 1, 8]);
+        assert_eq!(version_parts("0.1.8-rc1"), vec![0, 1, 8]);
     }
 }

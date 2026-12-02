@@ -174,6 +174,8 @@ pub fn router(state: AppState) -> Router {
         .route("/update/install", post(crate::update::install))
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
+        // 管理端接口只接收很小的 JSON（备注、更新触发），限制请求体
+        .route_layer(DefaultBodyLimit::max(64 * 1024))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             authenticate_admin,

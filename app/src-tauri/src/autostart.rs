@@ -312,8 +312,10 @@ fn apply_elevated(_request: &Request) -> Result<(), String> {
 #[cfg(windows)]
 fn run_elevated(request: &Request) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::Foundation::{HANDLE, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
+    };
     use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
     use windows::core::PCWSTR;
@@ -352,12 +354,22 @@ fn run_elevated(request: &Request) -> Result<(), String> {
     if process.is_invalid() {
         return Err("提权进程未启动".into());
     }
-    unsafe {
-        // u32::MAX = INFINITE
-        let _ = WaitForSingleObject(process, u32::MAX);
+    // 最多等 5 分钟：UAC 被长期搁置时不至于让前端命令永远不返回
+    const MAX_WAIT_MS: u32 = 5 * 60 * 1000;
+    let timed_out = unsafe {
+        let waited = WaitForSingleObject(process, MAX_WAIT_MS);
+        let timed_out = waited == WAIT_TIMEOUT;
+        if timed_out {
+            let _ = TerminateProcess(process, 1);
+        }
         let mut exit_code = 0u32;
         let _ = GetExitCodeProcess(process, &mut exit_code);
         let _ = windows::Win32::Foundation::CloseHandle(process);
+        timed_out
+    };
+    if timed_out {
+        let _ = std::fs::remove_file(result_path(&request.token));
+        return Err("等待管理员授权超时，请重试并在弹窗中确认".into());
     }
 
     let result_path = result_path(&request.token);

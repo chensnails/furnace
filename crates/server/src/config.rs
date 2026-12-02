@@ -120,8 +120,11 @@ pub fn load(path: Option<&Path>, overrides: Overrides) -> Result<LoadedConfig, S
     };
     if generated {
         write_new_config(path, &stored)?;
-    } else if admin_password_generated && let Err(error) = save_config(path, &stored) {
-        eprintln!("警告：无法保存自动生成的管理密码，重启后会变化：{error}");
+    } else if admin_password_generated {
+        // 保存不了就不要启动：否则每次重启都会换密码，管理端永远登录不上
+        save_config(path, &stored).map_err(|error| {
+            format!("无法保存自动生成的管理密码（{error}），请检查配置目录是否可写")
+        })?;
     }
     let upload_config = ensure_upload_config(path, &config)?;
     Ok(LoadedConfig {
@@ -269,10 +272,16 @@ fn save_config(path: &Path, config: &Config) -> Result<(), String> {
         serde_json::to_string_pretty(config).map_err(|error| format!("无法序列化配置：{error}"))?;
     let temporary = path.with_extension("json.tmp");
     write_file(&temporary, &text, false)?;
+    // Unix 上 rename 可直接覆盖，是原子的；Windows 需要先删旧文件
+    #[cfg(windows)]
     if path.exists() {
         std::fs::remove_file(path).map_err(|error| format!("无法替换配置文件：{error}"))?;
     }
-    std::fs::rename(&temporary, path).map_err(|error| format!("无法保存配置文件：{error}"))
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("无法保存配置文件：{error}"));
+    }
+    Ok(())
 }
 
 fn write_new_file(path: &Path, text: &str) -> Result<(), String> {

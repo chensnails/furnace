@@ -161,16 +161,21 @@ pub struct Progress {
 pub struct BenchRecord {
     /// 记录编号,按开始时间生成,如 `20261130-105656`
     pub id: String,
+    #[serde(default)]
     pub app_version: String,
     /// 测试方法版本([`crate::BENCH_VERSION`]);版本不同的两次结果不能直接比
+    #[serde(default)]
     pub bench_version: u32,
     pub started_at: String,
+    #[serde(default)]
     pub finished_at: String,
     /// 跑分时的配置摘要(不含任何序列号)
     pub machine: MachineSummary,
     /// 各项实测值。不折算分数、不汇总:单位各不相同,加在一起没有意义
+    #[serde(default)]
     pub categories: Vec<CategoryResult>,
     /// 跑分前检测出的提示
+    #[serde(default)]
     pub warnings: Vec<String>,
 }
 
