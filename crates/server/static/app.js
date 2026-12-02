@@ -31,6 +31,10 @@
   const copyStatus = byId("copy-status");
   const deleteDialog = byId("delete-dialog");
   const deleteButton = byId("delete-button");
+  const noteDialog = byId("note-dialog");
+  const noteButton = byId("note-button");
+  const noteInput = byId("note-input");
+  const noteError = byId("note-error");
   const toast = byId("toast");
   const serverUpdateButton = byId("server-update-button");
   const updateStatus = byId("update-status");
@@ -47,6 +51,7 @@
   let telemetryRequest = 0;
   let hardwareRequest = 0;
   let deleteTarget = null;
+  let noteTarget = null;
   let pollTimer = null;
   let filteredClients = [];
   let deviceWindow = null;
@@ -269,6 +274,7 @@
     const filtered = clients.filter((client) => {
       const fields = [
         client.client_id,
+        client.note,
         client.hostname,
         client.manufacturer,
         client.model,
@@ -334,8 +340,13 @@
     if (Number(client.part_change_versions) > 0) {
       badges.append(element("span", "badge hw-change-badge", `${client.part_change_versions} 次部件更换`));
     }
-    top.append(element("strong", "", client.hostname || "未知主机"), badges);
-    const machine = [client.manufacturer, client.model].filter(Boolean).join(" ") || "整机信息未知";
+    const nameLine = element("strong");
+    nameLine.append(document.createTextNode(client.note || client.hostname || "未知主机"));
+    if (client.note) nameLine.append(element("em", "note-flag", "备注"));
+    top.append(nameLine, badges);
+    const machineParts = [client.manufacturer, client.model].filter(Boolean);
+    if (client.note) machineParts.push(`原名 ${client.hostname || "未知主机"}`);
+    const machine = machineParts.join(" ") || "整机信息未知";
     card.append(top, element("p", "", machine), element("p", "", `${client.os_name || "系统未知"} · ${formatTime(client.last_seen)}`));
     // IP 会随 DHCP 变，展示最近一次采样值，便于确认搜索命中的是哪台
     const rawIps = client.ip_addresses || [];
@@ -379,6 +390,7 @@
     byId("nav-current").textContent = "正在读取…";
     byId("detail-count").textContent = "";
     deleteButton.hidden = true;
+    noteButton.hidden = true;
     clear(byId("device-meta"));
     clear(snapshotList);
     clearDetail();
@@ -402,13 +414,17 @@
     currentClient = client;
     snapshots = Array.isArray(data.snapshots) ? data.snapshots : [];
     selectedSnapshots = [];
-    byId("detail-hostname").textContent = client.hostname || "未知主机";
-    byId("nav-current").textContent = client.hostname || "未知主机";
-    byId("detail-machine").textContent = [client.manufacturer, client.model].filter(Boolean).join(" ") || "整机信息未知";
+    const displayName = client.note || client.hostname || "未知主机";
+    byId("detail-hostname").textContent = displayName;
+    byId("nav-current").textContent = displayName;
+    const machineParts = [client.manufacturer, client.model].filter(Boolean);
+    if (client.note) machineParts.push(`原名 ${client.hostname || "未知主机"}`);
+    byId("detail-machine").textContent = machineParts.join(" ") || "整机信息未知";
     byId("detail-count").textContent = `${snapshots.length} 个版本`;
     const meta = byId("device-meta");
     clear(meta);
     const rows = [
+      ["设备备注", client.note || "未设置"],
       ["操作系统", client.os_name || "未知"],
       ["首次上报", formatTime(client.first_seen)],
       ["最后上报", formatTime(client.last_seen)],
@@ -424,6 +440,8 @@
     }
     deleteButton.hidden = !currentClient;
     deleteButton.title = "删除设备及其全部历史记录";
+    noteButton.hidden = !currentClient;
+    noteButton.title = "为设备设置备注名，不改变原始主机名";
     renderSnapshots();
   }
 
@@ -1660,6 +1678,53 @@
     }
   }
 
+  function openNoteDialog() {
+    if (!currentClient) return;
+    noteTarget = currentClient;
+    noteInput.value = noteTarget.note || "";
+    noteError.hidden = true;
+    if (!noteDialog.open) noteDialog.showModal();
+    noteInput.focus();
+    noteInput.select();
+  }
+
+  async function confirmNote() {
+    if (!noteTarget) return;
+    const target = noteTarget;
+    const button = byId("confirm-note");
+    const value = noteInput.value.trim();
+    if (value.length > 64) {
+      noteError.textContent = "备注不能超过 64 个字符";
+      noteError.hidden = false;
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "正在保存…";
+    try {
+      await api(`/api/admin/clients/${encodeURIComponent(target.client_id)}/note`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: value }),
+      });
+      noteDialog.close();
+      showToast(value ? `已将 ${target.hostname || "设备"} 备注为「${value}」` : "已清除备注");
+      // 记忆到当前数据与列表，避免等待下一轮轮询才看到备注
+      target.note = value;
+      const listed = clients.find((item) => item.client_id === target.client_id);
+      if (listed) listed.note = value;
+      renderClients();
+      renderDetails({ client: target, snapshots });
+    } catch (error) {
+      noteError.textContent = error.message;
+      noteError.hidden = false;
+      showToast(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = "保存备注";
+      noteTarget = null;
+    }
+  }
+
   function openDeleteDialog() {
     if (!currentClient) return;
     deleteTarget = currentClient;
@@ -1762,6 +1827,14 @@
   serverUpdateButton.addEventListener("click", onServerUpdateClick);
   byId("logout-button").addEventListener("click", () => logout());
   compareButton.addEventListener("click", compareSelected);
+  noteButton.addEventListener("click", openNoteDialog);
+  byId("close-note").addEventListener("click", () => noteDialog.close());
+  byId("cancel-note").addEventListener("click", () => noteDialog.close());
+  byId("confirm-note").addEventListener("click", confirmNote);
+  noteDialog.addEventListener("close", () => { noteTarget = null; });
+  noteInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); confirmNote(); }
+  });
   deleteButton.addEventListener("click", openDeleteDialog);
   byId("close-delete").addEventListener("click", () => deleteDialog.close());
   byId("cancel-delete").addEventListener("click", () => deleteDialog.close());

@@ -7,7 +7,7 @@ use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Router, extract::rejection::BytesRejection};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -64,6 +64,11 @@ struct CompareQuery {
 #[derive(Deserialize)]
 struct HistoryQuery {
     limit: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct NoteRequest {
+    note: String,
 }
 struct JsonPath<T>(pub T);
 
@@ -165,6 +170,7 @@ pub fn router(state: AppState) -> Router {
 
     let admin = Router::new()
         .route("/clients/{id}", delete(admin_delete_client))
+        .route("/clients/{id}/note", put(admin_set_note))
         .route("/update/install", post(crate::update::install))
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
@@ -349,6 +355,17 @@ async fn admin_delete_client(
         .with_database(move |connection| db::delete_client(connection, &id))
         .await?;
     Ok(Json(json!({ "deleted": true })))
+}
+
+async fn admin_set_note(
+    State(state): State<AppState>,
+    JsonPath(id): JsonPath<String>,
+    Json(request): Json<NoteRequest>,
+) -> Result<Json<Value>, ApiError> {
+    state
+        .with_database(move |connection| db::set_note(connection, &id, &request.note))
+        .await?;
+    Ok(Json(json!({ "updated": true })))
 }
 
 async fn health() -> Json<Value> {
@@ -644,6 +661,57 @@ mod tests {
             .unwrap();
         let response = app.oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn 备注需要管理员权限且不改动原始主机名() {
+        let (app, _directory) = test_app();
+        upload_client(&app, "client-1").await;
+
+        let denied = axum::http::Request::builder()
+            .method("PUT")
+            .uri("/api/admin/clients/client-1/note")
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"note":"前台显示器"}"#))
+            .unwrap();
+        assert_eq!(
+            app.clone().oneshot(denied).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let request = axum::http::Request::builder()
+            .method("PUT")
+            .uri("/api/admin/clients/client-1/note")
+            .header(header::AUTHORIZATION, admin_header())
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"note":"前台显示器"}"#))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["updated"], true);
+
+        let response = app
+            .clone()
+            .oneshot(authorized("/api/clients"))
+            .await
+            .unwrap();
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["clients"][0]["note"], "前台显示器");
+        assert_eq!(data["clients"][0]["hostname"], "host-client-1");
+        let response = app
+            .oneshot(authorized("/api/clients/client-1"))
+            .await
+            .unwrap();
+        let data: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(data["client"]["note"], "前台显示器");
     }
 
     #[tokio::test]

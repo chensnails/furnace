@@ -62,7 +62,7 @@
             <div><p class="eyebrow">DEVICES</p><h2>设备列表</h2></div>
             <button id="refresh-button" class="icon-button refresh" type="button" title="刷新设备列表" aria-label="刷新设备列表">↻ 刷新</button>
           </div>
-          <label class="search-box" for="device-search"><span aria-hidden="true">⌕</span><input id="device-search" type="search" placeholder="搜索主机名、IP、MAC、整机、系统…" autocomplete="off"></label>
+          <label class="search-box" for="device-search"><span aria-hidden="true">⌕</span><input id="device-search" type="search" placeholder="搜索备注、主机名、IP、MAC、整机…" autocomplete="off"></label>
           <p id="list-message" class="muted small" role="status">加载中</p>
           <div id="device-list" class="device-list"></div>
         </aside>
@@ -78,6 +78,7 @@
               <div><p id="detail-id" class="eyebrow"></p><h2 id="detail-hostname"></h2><p id="detail-machine" class="muted"></p></div>
               <div class="detail-actions">
                 <span id="detail-count" class="badge"></span>
+                <button id="note-button" class="ghost compact" type="button" hidden>备注命名</button>
                 <button id="delete-button" class="danger compact" type="button" hidden>删除设备</button>
               </div>
             </div>
@@ -161,6 +162,14 @@
     <p id="delete-target" class="warning-text"></p>
     <p class="muted small">将立即删除该设备的全部快照与遥测记录，客户端下次上报时会重新建立记录。此操作不可撤销。</p>
     <div class="dialog-actions"><button id="cancel-delete" class="ghost" type="button">取消</button><button id="confirm-delete" class="danger" type="button">确认删除</button></div>
+  </dialog>
+  <dialog id="note-dialog" class="json-dialog note-dialog">
+    <div class="dialog-heading"><div><p class="eyebrow">DEVICE ALIAS</p><h2>设备备注命名</h2></div><button id="close-note" class="icon-button" type="button" aria-label="关闭">×</button></div>
+    <p class="muted small">备注只保存在收集端，用于替代主机名显示与搜索；原始主机名与客户端上报数据不会改变。留空可清除备注。</p>
+    <label for="note-input" class="note-label">备注名称</label>
+    <input id="note-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" placeholder="例如：三楼前台显示器">
+    <p id="note-error" class="error-text" role="alert" hidden></p>
+    <div class="dialog-actions"><button id="cancel-note" class="ghost" type="button">取消</button><button id="confirm-note" class="primary" type="button">保存备注</button></div>
   </dialog>
   <div id="toast" class="toast" role="alert" hidden></div>
   <noscript><p class="noscript">此 Dashboard 需要启用 JavaScript。</p></noscript>

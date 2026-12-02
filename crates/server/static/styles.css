@@ -382,6 +382,11 @@ input:focus { border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255,122,47,
 .uninstall-code { width: 100%; min-height: 96px; margin: 12px 0; padding: 12px; resize: vertical; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--inset); color: var(--ink-soft); font: 12px/1.6 ui-monospace, Consolas, monospace; word-break: break-all; }
 .dialog-actions { justify-content: flex-end; gap: 10px; margin-top: 16px; }
 .confirm-dialog { width: min(560px, calc(100% - 32px)); }
+.note-dialog { width: min(460px, calc(100% - 32px)); }
+.note-label { display: block; margin: 18px 0 7px; color: var(--ink-soft); font-size: 12.5px; }
+#note-input { width: 100%; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--inset); color: var(--ink); font-size: 13.5px; }
+#note-input:focus { outline: none; border-color: rgba(255,122,47,.6); box-shadow: 0 0 0 3px rgba(255,122,47,.12); }
+.note-flag { flex: none; padding: 1px 6px; border: 1px solid rgba(255,180,92,.38); border-radius: 5px; background: rgba(255,180,92,.1); color: var(--amber); font-size: 9.5px; font-style: normal; line-height: 1.5; letter-spacing: .4px; }
 .toast { position: fixed; left: 50%; bottom: 24px; z-index: 20; transform: translateX(-50%); max-width: calc(100% - 32px); padding: 11px 18px; border: 1px solid rgba(255,122,47,.42); border-radius: 10px; background: #2b1b13; color: #f2d7c5; box-shadow: 0 14px 40px rgba(0,0,0,.45); font-size: 12.5px; }
 .copy-helper { position: fixed; left: -9999px; top: 0; opacity: 0; }
 .noscript { position: fixed; inset: 0; display: grid; place-items: center; background: var(--bg); color: var(--ink); }

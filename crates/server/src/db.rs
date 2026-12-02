@@ -25,6 +25,8 @@ pub struct ClientSummary {
     pub last_seen: String,
     pub snapshot_count: i64,
     pub part_change_versions: i64,
+    /// Web 端维护的备注名,与客户端上报的 hostname 完全独立
+    pub note: String,
     /// 最新快照里的网卡地址，供 Dashboard 按 IP / MAC 检索
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ip_addresses: Vec<String>,
@@ -169,6 +171,10 @@ fn migrate(connection: &Connection) -> Result<(), ApiError> {
              ALTER TABLE clients ADD COLUMN mac_addresses TEXT NOT NULL DEFAULT '[]';",
         )?;
         backfill_addresses(connection)?;
+    }
+    if !columns.iter().any(|column| column == "note") {
+        connection
+            .execute_batch("ALTER TABLE clients ADD COLUMN note TEXT NOT NULL DEFAULT '';")?;
     }
     recompute_changes(connection)?;
     Ok(())
@@ -535,7 +541,7 @@ pub fn clients(connection: &Connection) -> Result<Vec<ClientSummary>, ApiError> 
                  WHERE s.client_id = c.client_id AND s.changes_json NOT IN ('[]', ''))
                     AS part_change_versions,
                 t.received_at, t.payload_json,
-                c.ip_addresses, c.mac_addresses
+                c.ip_addresses, c.mac_addresses, c.note
          FROM clients c
          LEFT JOIN telemetry_latest t ON t.client_id = c.client_id
          WHERE c.deleted_at IS NULL
@@ -648,6 +654,21 @@ fn merge_client(connection: &Connection, keep: &str, duplicate: &str) -> Result<
         "UPDATE client_aliases SET client_id = ?1 WHERE client_id = ?2",
         params![keep, duplicate],
     )?;
+    // 备注是 Web 端维护的元数据：保留目标已有备注时不覆盖，为空则继承被合并方的备注。
+    connection.execute(
+        "UPDATE clients SET note = ?2
+         WHERE client_id = ?1 AND (note IS NULL OR note = '')",
+        params![
+            keep,
+            connection
+                .query_row(
+                    "SELECT note FROM clients WHERE client_id = ?1",
+                    params![duplicate],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap_or_default(),
+        ],
+    )?;
     connection.execute(
         "DELETE FROM clients WHERE client_id = ?1",
         params![duplicate],
@@ -691,6 +712,7 @@ fn client_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ClientSummary> {
         part_change_versions: row.get(8)?,
         ip_addresses: address_list(row, 11)?,
         mac_addresses: address_list(row, 12)?,
+        note: row.get(13)?,
         telemetry_at,
         cpu_percent,
         memory_percent,
@@ -922,6 +944,28 @@ fn validate_client_id(client_id: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// 设置 Web 端备注名：只写 clients.note，绝不改动客户端上报的 hostname。
+/// 传空串表示清除备注。备注仅在服务端维护，上传/遥测路径不会覆盖它。
+pub fn set_note(connection: &mut Connection, client_id: &str, note: &str) -> Result<(), ApiError> {
+    let trimmed = note.trim();
+    if trimmed.chars().count() > 64 {
+        return Err(ApiError::bad_request("备注不能超过 64 个字符"));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(ApiError::bad_request("备注不能包含控制字符"));
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let updated = transaction.execute(
+        "UPDATE clients SET note = ?2 WHERE client_id = ?1 AND deleted_at IS NULL",
+        params![client_id, trimmed],
+    )?;
+    if updated == 0 {
+        return Err(ApiError::not_found("设备"));
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
 /// 删除设备：连同快照、遥测一起立即清除，客户端是绿色版，无需远程卸载。
 pub fn delete_client(connection: &mut Connection, client_id: &str) -> Result<(), ApiError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -990,7 +1034,7 @@ fn find_client(
                      WHERE s.client_id = c.client_id AND s.changes_json NOT IN ('[]', ''))
                         AS part_change_versions,
                     t.received_at, t.payload_json,
-                    c.ip_addresses, c.mac_addresses
+                    c.ip_addresses, c.mac_addresses, c.note
              FROM clients c
              LEFT JOIN telemetry_latest t ON t.client_id = c.client_id
              WHERE c.client_id = ?1 AND c.deleted_at IS NULL",
@@ -1397,6 +1441,37 @@ mod tests {
         let list = clients(&connection).unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].snapshot_count, 1);
+    }
+
+    #[test]
+    fn 备注独立于主机名且上传不会覆盖() {
+        let (_directory, mut connection) = test_database();
+        upload(&mut connection, payload("client-1", "host-1", "serial-1")).unwrap();
+
+        set_note(&mut connection, "client-1", "  前台显示器  ").unwrap();
+        let client = &clients(&connection).unwrap()[0];
+        assert_eq!(client.note, "前台显示器");
+        assert_eq!(client.hostname.as_deref(), Some("host-1"));
+        // 客户端再次上报（含序列号变化）不应改动备注
+        upload(
+            &mut connection,
+            payload("client-1", "renamed-host", "serial-2"),
+        )
+        .unwrap();
+        let client = &clients(&connection).unwrap()[0];
+        assert_eq!(client.note, "前台显示器");
+        assert_eq!(client.hostname.as_deref(), Some("renamed-host"));
+        assert_eq!(
+            client_details(&connection, "client-1").unwrap().client.note,
+            "前台显示器"
+        );
+
+        // 传空串清除备注
+        set_note(&mut connection, "client-1", "").unwrap();
+        assert_eq!(clients(&connection).unwrap()[0].note, "");
+        assert!(set_note(&mut connection, "missing", "x").is_err());
+        assert!(set_note(&mut connection, "client-1", &"长".repeat(65)).is_err());
+        assert!(set_note(&mut connection, "client-1", "含\n换行").is_err());
     }
 
     #[test]
