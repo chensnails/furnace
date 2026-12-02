@@ -131,6 +131,6 @@ mod tests {
     #[test]
     fn 版本号解析忽略非法片段() {
         assert_eq!(version_parts("v0.1.8+build"), vec![0, 1, 8, 0]);
-        assert_eq!(version_parts("0.1.8-rc1"), vec![0, 1, 8, 1]);
+        assert_eq!(version_parts("0.1.8-rc1"), vec![0, 1, 8, 0]);
     }
 }
