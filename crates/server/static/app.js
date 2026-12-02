@@ -1205,22 +1205,7 @@
     }
     summary.hidden = chipCount === 0;
 
-    sections.append(hardwareCard("系统", {
-      changes: changesFor("hardware.os", "app_version"),
-      body: hardwareGrid([
-        ["版本", os.name],
-        ["功能更新", os.display_version],
-        ["内部版本", os.build],
-        ["位数", os.arch],
-        ["主机名", os.hostname],
-        ["安装日期", os.install_date],
-        ["采集时间", hardware.collected_at],
-        ["采集耗时", Number.isFinite(Number(hardware.elapsed_ms)) ? `${hardware.elapsed_ms} ms` : null],
-        ["客户端版本", payload.app_version],
-      ]),
-    }));
-
-    // 整机型号只有品牌机 / 笔记本才有，与桌面端一样单独成块
+    // 整机型号只有品牌机 / 笔记本才有，与桌面端一样放在最前面
     if (computer.manufacturer || computer.model) {
       sections.append(hardwareCard("整机", {
         changes: changesFor("hardware.computer"),
@@ -1461,29 +1446,20 @@
       sections.append(hardwareCard("声卡", { changes: changesFor("hardware.audio"), body: hardwareTags("", audioNames) }));
     }
 
-    if (hardware.battery) {
-      const battery = hardware.battery;
-      const wear = Number(battery.wear_percent);
-      const stateText = battery.state === "charging" ? "充电中"
-        : battery.state === "discharging" ? "放电中"
-        : battery.state === "idle" ? "未充放电" : null;
-      const power = (value) => value != null && Number.isFinite(Number(value))
-        ? `${Number(value).toFixed(1)} W` : null;
-      sections.append(hardwareCard("电池", {
-        badge: Number.isFinite(wear) ? `损耗 ${wear.toFixed(1)}%` : undefined,
-        changes: changesFor("hardware.battery"),
-        body: hardwareGrid([
-          ["名称", battery.name],
-          // 与桌面端一致用 mWh
-          ["设计容量", battery.design_mwh != null ? `${battery.design_mwh} mWh` : null],
-          ["满充容量", battery.full_mwh != null ? `${battery.full_mwh} mWh` : null],
-          ["损耗", Number.isFinite(wear) ? `${wear.toFixed(1)}%` : null],
-          ["状态", stateText],
-          ["充电功率", power(battery.charge_power_w)],
-          ["放电功率", power(battery.discharge_power_w)],
-        ]),
-      }));
-    }
+    sections.append(hardwareCard("系统", {
+      changes: changesFor("hardware.os", "app_version"),
+      body: hardwareGrid([
+        ["版本", os.name],
+        ["功能更新", os.display_version],
+        ["内部版本", os.build],
+        ["位数", os.arch],
+        ["主机名", os.hostname],
+        ["安装日期", os.install_date],
+        ["采集时间", hardware.collected_at],
+        ["采集耗时", Number.isFinite(Number(hardware.elapsed_ms)) ? `${hardware.elapsed_ms} ms` : null],
+        ["客户端版本", payload.app_version],
+      ]),
+    }));
 
     if (programs.length) {
       sections.append(hardwareCard("已安装程序", {
@@ -1506,6 +1482,31 @@
           ["补丁编号", "说明", "安装日期"],
           hotfixes.map((hotfix) => [hotfix.id, hotfix.description, hotfix.installed_on]),
         ),
+      }));
+    }
+
+    // 电池与桌面端一样放在最后
+    if (hardware.battery) {
+      const battery = hardware.battery;
+      const wear = Number(battery.wear_percent);
+      const stateText = battery.state === "charging" ? "充电中"
+        : battery.state === "discharging" ? "放电中"
+        : battery.state === "idle" ? "未充放电" : null;
+      const power = (value) => value != null && Number.isFinite(Number(value))
+        ? `${Number(value).toFixed(1)} W` : null;
+      sections.append(hardwareCard("电池", {
+        badge: Number.isFinite(wear) ? `损耗 ${wear.toFixed(1)}%` : undefined,
+        changes: changesFor("hardware.battery"),
+        body: hardwareGrid([
+          ["名称", battery.name],
+          // 与桌面端一致用 mWh
+          ["设计容量", battery.design_mwh != null ? `${battery.design_mwh} mWh` : null],
+          ["满充容量", battery.full_mwh != null ? `${battery.full_mwh} mWh` : null],
+          ["损耗", Number.isFinite(wear) ? `${wear.toFixed(1)}%` : null],
+          ["状态", stateText],
+          ["充电功率", power(battery.charge_power_w)],
+          ["放电功率", power(battery.discharge_power_w)],
+        ]),
       }));
     }
 
