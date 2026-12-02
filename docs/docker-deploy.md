@@ -219,7 +219,7 @@ docker compose -f docker/compose.yaml cp furnace-server:/data/backup.db ./backup
 
 ## 10. 升级与卸载
 
-v0.1.5 起，管理端顶栏可直接“检查更新 → 一键更新”。更新源固定为本项目 GitHub Releases，下载后校验 `SHA256SUMS.txt`，替换 `/data/furnace-server` 并自动重启进程；数据卷不受影响，也不需要重建镜像。首次使用新镜像时，entrypoint 会把内置二进制复制到 `/data/furnace-server` 作为更新目标。
+v0.1.5 起，管理端顶栏可直接“检查更新 → 一键更新”。更新源固定为本项目 GitHub Releases，下载后校验 `SHA256SUMS.txt`，替换 `/data/furnace-server` 并自动重启进程；数据卷不受影响，也不需要重建镜像。每次容器启动时，entrypoint 都会用镜像内置二进制刷新 `/data/furnace-server` 作为更新目标；一键更新在该容器运行期间有效，容器重启后回到镜像版本。
 
 手工源码升级（数据卷保留）仍然可用：
 
