@@ -21,7 +21,7 @@ pub fn dispatch() -> Entry {
             }
         },
         Some("version" | "--version" | "-V") => {
-            println!("furnace-app {}", env!("CARGO_PKG_VERSION"));
+            println!("furnace-clinet {}", env!("CARGO_PKG_VERSION"));
             Entry::Exit(0)
         }
         Some("help" | "--help" | "-h") => {
@@ -47,9 +47,9 @@ fn print_help() {
     println!(
         "炉大师 {}\n\
          用法：\n\
-         \x20 furnace-app            打开界面并在后台按配置上传（即开即用，无需安装）\n\
-         \x20 furnace-app --tray     仅启动通知区域图标\n\
-         \x20 furnace-app version\n\
+         \x20 furnace-clinet            打开界面并在后台按配置上传（即开即用，无需安装）\n\
+         \x20 furnace-clinet --tray     仅启动通知区域图标\n\
+         \x20 furnace-clinet version\n\
          关闭窗口只会收进托盘；从托盘退出会结束程序。不安装服务、默认不需要管理员权限。
          可选开机自启（管理员权限）请在界面“关于”页开启，仅需授权一次。",
         env!("CARGO_PKG_VERSION")

@@ -100,8 +100,8 @@ jobs:
         run: |
           $version = "${{ needs.check.outputs.version }}"
           New-Item -ItemType Directory -Force out | Out-Null
-          $exe = "out/furnace_${version}_x64.exe"
-          Copy-Item target/release/furnace-app.exe $exe
+          $exe = "out/furnace-clinet_${version}_x64.exe"
+          Copy-Item target/release/furnace-clinet.exe $exe
 
           # 体积目标 ≤ 20 MB,超了就在构建摘要里标出来
           $f = Get-Item $exe
@@ -187,5 +187,5 @@ jobs:
           make_latest: true
           generate_release_notes: true
           body: |
-            正式版资源：`furnace_${{ needs.check.outputs.version }}_x64.exe`（桌面端）、`furnace-server_${{ needs.check.outputs.version }}_linux-x64`（收集端）。
-            `furnace-app-gl_*.exe` 为固化收集端地址与令牌的测试包，**仅测试使用**，不支持自动更新，请勿作为正式版分发。
+            正式版资源：`furnace-clinet_${{ needs.check.outputs.version }}_x64.exe`（桌面端）、`furnace-server_${{ needs.check.outputs.version }}_linux-x64`（收集端）。
+            `furnace-clinet-gl_*.exe` 为固化收集端地址与令牌的测试包，**仅测试使用**，不支持自动更新，请勿作为正式版分发。

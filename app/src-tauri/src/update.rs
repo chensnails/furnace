@@ -66,7 +66,7 @@ fn version_newer(latest: &str, current: &str) -> bool {
 }
 
 fn client_asset(asset: &GitHubAsset) -> bool {
-    asset.name.starts_with("furnace_")
+    asset.name.starts_with("furnace-clinet_")
         && asset.name.ends_with(".exe")
         && !asset.name.contains("-gl")
 }

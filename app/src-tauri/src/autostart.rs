@@ -443,7 +443,7 @@ mod tests {
 
     #[test]
     fn 十六进制往返() {
-        let raw = b"{\"enabled\":true,\"path\":\"C:\\Program Files\\furnace-app.exe\"}";
+        let raw = b"{\"enabled\":true,\"path\":\"C:\\Program Files\\furnace-clinet.exe\"}";
         let encoded = encode_hex(raw);
         assert_eq!(decode_hex(&encoded).unwrap(), raw);
     }

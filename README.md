@@ -52,7 +52,7 @@
 - **网络信息**：网卡连接状态、速率、IP、MAC，以及当前 Wi‑Fi 的 SSID、信道、频率、信号和收发速率；禁用的实体网卡也会采集 MAC。
 - **系统清单**：主机名、已安装程序和 Windows 更新补丁记录。
 - **收集端**：可选的 Rust + SQLite 内网服务，接收客户端配置与序列号，按序列号版本化并直观呈现零部件更换。
-- **绿色即开即用**：桌面界面、托盘与上传逻辑都在同一个 `furnace-app.exe` 内，不安装 Windows 服务、不写驱动；默认不需要管理员权限，关闭窗口收进托盘，从托盘退出或直接结束进程即停止上传，卸载只需删除文件。
+- **绿色即开即用**：桌面界面、托盘与上传逻辑都在同一个 `furnace-clinet.exe` 内，不安装 Windows 服务、不写驱动；默认不需要管理员权限，关闭窗口收进托盘，从托盘退出或直接结束进程即停止上传，卸载只需删除文件。
 - **配置后上传**：读取 exe 同目录 `furnace-upload.json` 中的收集端地址和上传令牌；打开程序立即上传一次，之后按固定间隔上报。未配置时不上传，也不采集 Windows 产品密钥。
 - **硬盘健康**：展示分区已用空间；NVMe 读取剩余寿命、通电时间/次数、累计读写、异常断电、数据错误和严重警告，SATA SSD 与机械盘读取 SMART 的通电时间/次数、剩余寿命（SSD）、重映射/待映射/无法校正扇区、异常断电和温度。SATA 直通需要管理员权限，休眠盘会直接跳过不会被唤醒；读不到的项显示"—"，桌面端与服务端展示口径一致。
 - **电池功率**：读取当前充电/放电状态与功率（W），桌面端与服务端同口径展示；未充放电或读不到时显示"—"，不把 0 W 当成实测值。
@@ -182,7 +182,7 @@ docker compose -f docker/compose.yaml down
 }
 ```
 
-把该文件放到 `furnace-app.exe` 同目录即可。局域网内其他电脑使用时，把 `server_url` 中的 `127.0.0.1` 改成服务端内网地址。配置文件只在缺失时生成，之后修改上传令牌不会同步更新，需要重新分发或手动修改。程序也会在数据目录 `%LOCALAPPDATA%\FurnaceAgent` 下查找同名配置作为兜底。
+把该文件放到 `furnace-clinet.exe` 同目录即可。局域网内其他电脑使用时，把 `server_url` 中的 `127.0.0.1` 改成服务端内网地址。配置文件只在缺失时生成，之后修改上传令牌不会同步更新，需要重新分发或手动修改。程序也会在数据目录 `%LOCALAPPDATA%\FurnaceAgent` 下查找同名配置作为兜底。
 
 地址和令牌都有效时上传自动开启：打开程序会立即上传一次完整清单，之后默认每 30 秒上报一次 CPU、内存、磁盘、网络遥测，每 6 小时重新上传一次完整硬件与序列号清单（可在配置中用 `telemetry_interval_seconds` / `inventory_interval_seconds` 调整）。未配置或配置不完整时不会上传；令牌无效时上传会被服务端拒绝。客户端关于页会显示当前上传状态。
 
@@ -190,7 +190,7 @@ docker compose -f docker/compose.yaml down
 
 ### 绿色运行与托盘
 
-`furnace-app.exe` 是绿色单文件程序，不安装服务、不写注册表自启动项、不请求 UAC：
+`furnace-clinet.exe` 是绿色单文件程序，不安装服务、不写注册表自启动项，默认不请求 UAC（仅可选开机自启授权一次）：
 
 - 双击运行即打开界面，并在通知区域留下炉大师图标；
 - 已配置 `furnace-upload.json` 时，程序启动后立即上传一次清单，之后持续按间隔上报，直到程序退出；
@@ -201,9 +201,9 @@ docker compose -f docker/compose.yaml down
 客户端不打开、也不内嵌收集中心页面——Dashboard 属于服务端部署，请按服务端地址在浏览器中访问。命令行输出使用 UTF-8（代码页 65001）；若在 Windows PowerShell 5.1 中看到乱码，请先执行 `chcp 65001`，或改用 Windows Terminal。常用命令：
 
 ```text
-furnace-app            打开界面并在托盘运行
-furnace-app --tray     只启动托盘（界面进程由托盘唤起）
-furnace-app version    查看版本
+furnace-clinet            打开界面并在托盘运行
+furnace-clinet --tray     只启动托盘（界面进程由托盘唤起）
+furnace-clinet version    查看版本
 ```
 
 “删除设备”会清空该设备的快照与遥测记录；绿色客户端下次打开并上报时会重新建立记录。
@@ -237,18 +237,18 @@ furnace-app version    查看版本
 
 ## 下载
 
-到 [chensnails/furnace Releases](https://github.com/chensnails/furnace/releases) 下载客户端 `furnace_x.y.z_x64.exe`；需要集中收集时再部署 `furnace-server_x.y.z_linux-x64`。客户端**只有一个文件，双击就能用**：界面、托盘和上传逻辑都在其中，不安装服务、默认不需要管理员权限。把服务端生成的 `furnace-upload.json` 放到同目录即可自动上报。最小化或关闭窗口只会收进托盘，双击托盘图标可还原；从托盘选择“退出”即停止。彻底卸载只需删除 exe（如开启过“关于”页的开机自启，先在页面里关闭以删除计划任务）。
+到 [chensnails/furnace Releases](https://github.com/chensnails/furnace/releases) 下载客户端 `furnace-clinet_x.y.z_x64.exe`；需要集中收集时再部署 `furnace-server_x.y.z_linux-x64`。客户端**只有一个文件，双击就能用**：界面、托盘和上传逻辑都在其中，不安装服务、默认不需要管理员权限。把服务端生成的 `furnace-upload.json` 放到同目录即可自动上报。最小化或关闭窗口只会收进托盘，双击托盘图标可还原；从托盘选择“退出”即停止。彻底卸载只需删除 exe（如开启过“关于”页的开机自启，先在页面里关闭以删除计划任务）。
 
 正式版客户端在“关于”页点“检查更新”即可从 GitHub Releases 下载并替换；收集端在管理端顶栏点“检查更新”，发现新版本后点“一键更新”即可。两者都会校验 `SHA256SUMS.txt`；收集端会在替换二进制后自动重启，数据卷不受影响。
 
-> `furnace-app-gl_*.exe` / `furnace-app-gl.exe` 是内置收集端地址与令牌的**固化配置测试包，仅测试使用**，不是正式发行版。它不会自动更新，也不应分发给普通用户；正式版请下载 `furnace_x.y.z_x64.exe`。
+> `furnace-clinet-gl_*.exe` / `furnace-clinet-gl.exe` 是内置收集端地址与令牌的**固化配置测试包，仅测试使用**，不是正式发行版。它不会自动更新，也不应分发给普通用户；正式版请下载 `furnace-clinet_x.y.z_x64.exe`。
 
 **系统要求**：Windows 10 / 11 64 位。界面靠系统的 Microsoft Edge WebView2 运行时显示：Windows 11 自带，大多数 Windows 10 也已经随 Edge 装好了；检测不到时会弹窗提示去微软官网下载。
 
 **"Windows 已保护你的电脑"怎么办**：炉大师没有购买代码签名证书，第一次运行时 SmartScreen 会拦一下。点 **更多信息 → 仍要运行** 即可。不放心的话，先核对校验值：
 
 ```powershell
-Get-FileHash .\furnace_x.y.z_x64.exe -Algorithm SHA256
+Get-FileHash .\furnace-clinet_x.y.z_x64.exe -Algorithm SHA256
 ```
 
 输出的值和 Release 里 `SHA256SUMS.txt` 写的一致，就说明文件和这里发布的是同一个。
@@ -275,7 +275,7 @@ furnace-cli bench [cpu memory disk gpu]   跑分(默认全部)
 cd app
 pnpm install
 pnpm tauri dev        # 开发模式启动
-pnpm tauri build      # 出客户端:target\release\furnace-app.exe
+pnpm tauri build      # 出客户端:target\release\furnace-clinet.exe
 ```
 
 如果不用 Tauri CLI、直接 `cargo build --release -p furnace-app`，默认已启用 `custom-protocol`，会加载打包后的前端资源；需要热更新时用 `pnpm tauri dev` 或加 `--no-default-features`。直接构建前仍需先执行 `pnpm build` 生成 `app\dist`。
@@ -287,7 +287,7 @@ cargo build --release -p furnace-server
 # 产物：target\release\furnace-server.exe
 ```
 
-`crates/agent` 作为库由 `furnace-app` 统一编译，不单独产出后台服务程序。
+`crates/agent` 作为库由 `furnace-clinet` 统一编译，不单独产出后台服务程序。
 
 提交前的检查（CI 也跑这几条）：
 
@@ -305,7 +305,7 @@ cd app; pnpm build
 | [`crates/hwinfo`](crates/hwinfo) | 读取硬件配置和独立序列号，纯库，不依赖界面 |
 | [`crates/bench`](crates/bench) | 跑分，纯库 |
 | [`crates/protocol`](crates/protocol) | 客户端与服务端共享的上传协议、遥测、序列号指纹与差异计算 |
-| [`crates/agent`](crates/agent) | 绿色客户端库：上传循环、配置读取、托盘（由 `furnace-app` 统一编译） |
+| [`crates/agent`](crates/agent) | 绿色客户端库：上传循环、配置读取、托盘（由 `furnace-clinet` 统一编译） |
 | [`crates/server`](crates/server) | Rust + SQLite 收集端与内网 Dashboard |
 | [`docker`](docker) | Dockerfile、Compose 配置与环境变量示例 |
 | [`crates/cli`](crates/cli) | 命令行工具 `furnace-cli` |

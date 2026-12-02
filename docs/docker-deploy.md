@@ -111,7 +111,7 @@ curl http://服务器内网IP:8787/api/health
 
 ## 6. 配置客户端
 
-1. 把上一步取出的 `furnace-upload.json` 放到每台电脑的 `furnace-app.exe` 同目录。
+1. 把上一步取出的 `furnace-upload.json` 放到每台电脑的 `furnace-clinet.exe` 同目录。
 2. 把 `server_url` 中的 `127.0.0.1` 改成服务器内网地址：
 
 ```json
@@ -121,7 +121,7 @@ curl http://服务器内网IP:8787/api/health
 }
 ```
 
-3. 双击 `furnace-app.exe`。程序打开后会自动上传一次完整硬件与序列号清单，之后每 30 秒上报一次遥测，每 6 小时重新上传一次完整清单。客户端关于页会显示上传状态。
+3. 双击 `furnace-clinet.exe`。程序打开后会自动上传一次完整硬件与序列号清单，之后每 30 秒上报一次遥测，每 6 小时重新上传一次完整清单。客户端关于页会显示上传状态。
 
 说明：
 

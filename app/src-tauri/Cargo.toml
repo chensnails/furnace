@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# 对外运行程序名统一规范：客户端 clinet、固化测试包 clinet-gl、服务端 server
+[[bin]]
+name = "furnace-clinet"
+path = "src/main.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
