@@ -65,6 +65,10 @@ jobs:
     needs: check
     if: needs.check.outputs.release == 'true'
     runs-on: windows-latest
+    # 本地为了不让安全软件扫描工作区,把 target 放到了工作区外;
+    # CI 必须覆盖回仓库内的 target,否则下面的产物路径会失效。
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -147,6 +151,5 @@ jobs:
           make_latest: true
           generate_release_notes: true
           body: |
-            正式版资源：`furnace-clinet_${{ needs.check.outputs.version }}_x64.exe`（桌面端）。
-            收集端不再分发 Linux 二进制，请在服务器部署目录用 Docker Compose 从源码重建：`docker compose -f docker/compose.yaml up -d --build`。
-            `furnace-clinet-gl_*.exe` 为固化收集端地址与令牌的测试包，**仅测试使用**，不支持自动更新，请勿作为正式版分发。
+            唯一客户端资源：`furnace-clinet_${{ needs.check.outputs.version }}_x64.exe`（桌面端）。
+            收集端不提供可执行文件，请在服务器部署目录用 Docker Compose 从源码构建并运行：`docker compose -f docker/compose.yaml up -d --build`。

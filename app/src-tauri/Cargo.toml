@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# 对外运行程序名统一规范：客户端 clinet、固化测试包 clinet-gl、服务端 server
+# 对外运行程序名统一规范：只构建一个客户端 clinet；服务端仅在 Docker Compose 内构建
 [[bin]]
 name = "furnace-clinet"
 path = "src/main.rs"
@@ -34,19 +34,7 @@ chrono = "0.4"
 # 缺少该特性时程序会加载 devUrl(http://localhost:1420)，双击打开只会看到“拒绝连接”。
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
-# 固化配置版：把收集端地址与令牌编译进二进制，无需外部 furnace-upload.json
-embedded-gl = ["furnace-agent/embedded-gl"]
 
 [target.'cfg(windows)'.dependencies]
 # 便携版启动时检查 WebView2,没装就弹系统对话框提示
-windows = { version = "0.62", features = [
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_UI_Shell",
-    "Win32_System_Registry",
-    # 开机自启：计划任务 COM 接口 + ShellExecuteEx 提权
-    "Win32_System_Com",
-    "Win32_System_Ole",
-    "Win32_System_TaskScheduler",
-    "Win32_System_Threading",
-    "Win32_System_Variant",
-] }
+windows.workspace = true

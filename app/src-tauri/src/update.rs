@@ -1,5 +1,5 @@
 //! 桌面端一键更新：只从项目 GitHub Releases 取版本与安装包。
-//! 正式绿色包可自更新；固化配置测试包（-gl）固定地址与令牌，禁止被普通包覆盖。
+//! 仓库只产出一个客户端 exe，正式包可自更新。
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -33,8 +33,6 @@ pub struct UpdateInfo {
     pub notes: Option<String>,
     pub asset_name: Option<String>,
     pub asset_size: Option<u64>,
-    /// 固化配置测试包，不能自动更新成普通包
-    pub test_build: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,10 +40,6 @@ pub struct DownloadedUpdate {
     pub version: String,
     pub path: String,
     pub size: u64,
-}
-
-fn is_test_build() -> bool {
-    cfg!(feature = "embedded-gl")
 }
 
 fn version_parts(version: &str) -> Vec<u64> {
@@ -154,24 +148,19 @@ pub async fn check_update() -> Result<UpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
     let latest = release.tag_name.trim_start_matches(['v', 'V']).to_string();
     let asset = release.assets.iter().find(|asset| client_asset(asset));
-    let test_build = is_test_build();
     Ok(UpdateInfo {
         current_version: current.clone(),
         latest_version: latest.clone(),
-        update_available: !test_build && version_newer(&latest, &current),
+        update_available: version_newer(&latest, &current),
         published_at: release.published_at,
         notes: release.body,
         asset_name: asset.map(|item| item.name.clone()),
         asset_size: asset.map(|item| item.size),
-        test_build,
     })
 }
 
 #[tauri::command]
 pub async fn download_update(app: AppHandle) -> Result<DownloadedUpdate, String> {
-    if is_test_build() {
-        return Err("当前是固化配置测试包（-gl），不支持自动更新；请从 GitHub 下载正式版".into());
-    }
     let release = latest_release().await?;
     let asset = pick_client_asset(&release)?;
     let version = release.tag_name.trim_start_matches(['v', 'V']).to_string();
@@ -205,9 +194,6 @@ pub async fn download_update(app: AppHandle) -> Result<DownloadedUpdate, String>
 
 #[tauri::command]
 pub async fn install_update(app: AppHandle, path: String) -> Result<(), String> {
-    if is_test_build() {
-        return Err("当前是固化配置测试包（-gl），不支持自动更新；请从 GitHub 下载正式版".into());
-    }
     #[cfg(not(windows))]
     {
         let _ = (app, path);

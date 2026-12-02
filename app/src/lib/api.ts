@@ -345,8 +345,6 @@ export interface AppInfo {
   repository: string;
   /** 历史记录存放目录 */
   data_dir: string | null;
-  /** 固化配置测试包（-gl），不支持自动更新 */
-  test_build: boolean;
   /** 上传配置与运行状态 */
   agent: AgentStatus;
 }
@@ -361,7 +359,6 @@ export interface UpdateInfo {
   notes: string | null;
   asset_name: string | null;
   asset_size: number | null;
-  test_build: boolean;
 }
 
 export interface DownloadedUpdate {

@@ -64,9 +64,6 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
     try {
       const result = await api.checkUpdate();
       setUpdate(result);
-      if (result.test_build) {
-        toast({ text: "当前是固化配置测试包（-gl），仅测试使用，不支持自动更新", tone: "info" });
-      }
     } catch (e) {
       toast({ text: `检查更新失败:${errText(e)}`, tone: "error" });
     } finally {
@@ -98,12 +95,6 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
       </div>
       <h1 className="mt-4 text-[26px] font-bold tracking-[0.12em]">炉大师</h1>
       <div className="num mt-1 text-[13px] text-hint">版本 {info?.version ?? "…"}</div>
-      {info?.test_build && (
-        <span className="mt-2 rounded border border-warn/50 px-2 py-0.5 text-xs text-warn">
-          固化配置测试包（-gl）· 仅测试使用 · 不支持自动更新
-        </span>
-      )}
-
       <div className="mt-5 w-full rounded-md border border-ash-800 bg-ash-900 px-4 py-3 text-left">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
@@ -134,11 +125,9 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
         </div>
         {update && (
           <p className="mt-2 line-clamp-2 text-xs text-hint">
-            {update.test_build
-              ? "测试固化包请前往 GitHub Releases 下载正式版后手动替换。"
-              : update.update_available
-                ? `发现新版本 ${update.asset_name ?? ""}，下载后将自动替换并重启。`
-                : "已是最新版本。"}
+            {update.update_available
+              ? `发现新版本 ${update.asset_name ?? ""}，下载后将自动替换并重启。`
+              : "已是最新版本。"}
           </p>
         )}
       </div>

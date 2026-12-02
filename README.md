@@ -133,25 +133,19 @@
 
 ### 服务端启动
 
-构建或取得 `furnace-server.exe` 后直接运行：
+服务端**不提供 Windows 可执行文件，也不分发 Linux 二进制**，唯一部署方式是 Docker Compose 从源码构建镜像（见下节）。首次启动会自动生成并打印全部凭据，无需手工配置：
 
-```powershell
-.\furnace-server.exe
-```
-
-首次运行会自动生成并打印全部凭据，无需手工配置：
-
-- `furnace-server.json`：唯一配置来源（监听地址、数据库、客户端上传令牌、管理端用户名和密码）
+- `furnace-server.json`：唯一配置来源（监听地址、数据库、客户端上传令牌、管理端用户名和密码），位于容器 `/data` 卷内
 - `furnace-upload.json`：客户端上传配置，默认指向 `http://127.0.0.1:8787`
-- SQLite 数据库
+- SQLite 数据库（`furnace-server.db` 及 WAL 配套文件）
 
 启动日志会打印客户端上传令牌、管理端用户名和密码；错过日志时可从 `furnace-server.json` 的 `token`、`admin_user`、`admin_password` 字段读取。随后在浏览器打开 `http://服务器地址:8787/`，用管理端用户名和密码登录 Dashboard。`FURNACE_SERVER_TOKEN`、`FURNACE_ADMIN_USER`、`FURNACE_ADMIN_PASSWORD` 环境变量只用于覆盖配置文件，留空即使用自动生成值。监听地址建议设为内网网卡地址，不要直接暴露到公网。
 
 Dashboard 的设备详情会把最新快照中的完整配置分区展示：系统与整机、处理器与缓存/指令集、主板与 BIOS、内存条明细、显卡、磁盘、显示器、网卡与 Wi-Fi、音频、电池、已安装程序、Windows 更新和序列号，并列出采集异常；实时遥测同时显示 CPU、内存（含可用容量）、显卡、电池充放电功率、CPU/GPU/硬盘温度、运行时间、磁盘剩余空间与网络链路速率/累计流量，并标注本次实际采样间隔。“零部件更换”面板把序列号变化整理成更换卡片：零部件类型、名称、旧序列号 → 新序列号与检测时间，一眼看出整机是否换过硬盘、内存、主板等部件；序列号分区默认折叠并带敏感数据提示，完整 JSON 仍可在版本时间线中查看。同一台机器因升级等原因出现新旧两个客户端编号时，服务端按主机名与整机厂商/型号自动合并为一条记录，版本与遥测统一挂到最早创建的编号，避免新出现的临时记录吞并既有历史。管理端界面统一了导航、卡片、表单与表格的间距和配色，突出设备总数、在线数与快照版本等关键指标；设备列表支持搜索与虚拟滚动，千台设备下也只渲染视口附近的卡片，轮询刷新不会打断浏览；实时状态增加 CPU / 内存仪表条，趋势图补充面积填充与网格线，便于快速判断设备负载。设备详情提供“备注命名”：可为每台设备设置备注名，列表与详情优先显示备注并保留原始主机名，搜索可同时命中备注；备注只保存在收集端，客户端上报不会覆盖，也不会修改系统主机名。
 
-### Docker Compose 部署（推荐）
+### Docker Compose 部署（唯一方式）
 
-服务器目录已提供多阶段 Docker 构建和 Compose 配置，数据库、配置文件与 WAL 文件会持久化到命名卷。
+服务器目录已提供多阶段 Docker 构建和 Compose 配置，镜像内从源码编译服务端，数据库、配置文件与 WAL 文件会持久化到命名卷。
 
 ```powershell
 docker compose -f docker/compose.yaml up -d --build
@@ -242,8 +236,6 @@ furnace-clinet version    查看版本
 
 正式版客户端在“关于”页点“检查更新”即可从 GitHub Releases 下载并替换，安装包经 `SHA256SUMS.txt` 校验。收集端在管理端顶栏检查版本；发现新版本时按提示在服务器部署目录执行 `docker compose -f docker/compose.yaml up -d --build`，从源码重建镜像并重启容器，数据卷不受影响。
 
-> `furnace-clinet-gl_*.exe` / `furnace-clinet-gl.exe` 是内置收集端地址与令牌的**固化配置测试包，仅测试使用**，不是正式发行版。它不会自动更新，也不应分发给普通用户；正式版请下载 `furnace-clinet_x.y.z_x64.exe`。
-
 **系统要求**：Windows 10 / 11 64 位。界面靠系统的 Microsoft Edge WebView2 运行时显示：Windows 11 自带，大多数 Windows 10 也已经随 Edge 装好了；检测不到时会弹窗提示去微软官网下载。
 
 **"Windows 已保护你的电脑"怎么办**：炉大师没有购买代码签名证书，第一次运行时 SmartScreen 会拦一下。点 **更多信息 → 仍要运行** 即可。不放心的话，先核对校验值：
@@ -276,17 +268,14 @@ furnace-cli bench [cpu memory disk gpu]   跑分(默认全部)
 cd app
 pnpm install
 pnpm tauri dev        # 开发模式启动
-pnpm tauri build      # 出客户端:target\release\furnace-clinet.exe
+pnpm tauri build      # 出客户端:..\furnace-target\release\furnace-clinet.exe
 ```
 
 如果不用 Tauri CLI、直接 `cargo build --release -p furnace-app`，默认已启用 `custom-protocol`，会加载打包后的前端资源；需要热更新时用 `pnpm tauri dev` 或加 `--no-default-features`。直接构建前仍需先执行 `pnpm build` 生成 `app\dist`。
 
-在仓库根目录构建收集端：
+服务端不生成 Windows 可执行文件；部署请按 [Docker 部署文档](docs/docker-deploy.md) 在服务器用 Compose 构建镜像。
 
-```powershell
-cargo build --release -p furnace-server
-# 产物：target\release\furnace-server.exe
-```
+构建产物默认写到仓库**同级**的 `furnace-target\`（见 `.cargo/config.toml`），不在仓库内。这样编辑器、网盘和杀毒软件不会实时扫描工作区里的几万个增量文件，避免 rustc 被挂起形成“构建卡死”，仓库本身也能保持在几百 MB。需要改回仓库内路径时设置环境变量 `CARGO_TARGET_DIR=target`；本机编译并发固定为 6，可用 `CARGO_BUILD_JOBS` 覆盖。CI 已显式把 `CARGO_TARGET_DIR` 覆盖回 `${GITHUB_WORKSPACE}\target`，发布流程的产物路径不受影响。
 
 `crates/agent` 作为库由 `furnace-clinet` 统一编译，不单独产出后台服务程序。
 

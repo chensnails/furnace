@@ -8,11 +8,60 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/chensnails/furnace"
 
-# 发布版尽量压体积:整体 LTO + 单编译单元 + 去符号
+# Windows API 特性集中到一处声明。
+# 之前 5 个 crate 各自声明不同的 feature 子集,cargo 每换一次 -p 选择就会
+# 生成一份新的 windows 元数据(每份约 300 MB),target 因此膨胀到几个 G。
+# 统一后所有构建共用同一份 hash,缓存命中率大幅提高。
+[workspace.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Gdi",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_Storage_IscsiDisc",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# 发布版压体积:thin LTO + 多编译单元 + 去符号。
+# 以前是 lto = true + codegen-units = 1:每个二进制要做一次 fat LTO,
+# 本工作区一次 release 构建要链接 app / server / cli / bench 四个二进制,
+# 单次链接就要数分钟且吃十几 G 内存,是本地"卡构建"的主因之一。
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 4
 strip = true
+
+# build script 不受 lto 影响(cargo 不允许在这里写 lto),但 codegen-units 会继承:
+# 之前 release 的 codegen-units = 1 让依赖图里 150+ 个 build script 全都单单元编译,
+# 每个都要串行跑完一遍优化,构建时间被这段"看不见的前戏"吃掉一大截。
+[profile.release.build-override]
+opt-level = 0
+codegen-units = 16
+
+# 调试信息压到行号级(debug = 1):target/debug 从 13G 降到几 G,
+# 回滚栈仍有文件名和行号,日常排障够用。
+[profile.dev]
+debug = 1
 
 # 跑分代码在调试版里也要全速跑,否则 tauri dev 下测出来的分数没意义
 [profile.dev.package.bench]
