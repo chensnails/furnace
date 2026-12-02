@@ -54,6 +54,8 @@
 - **收集端**：可选的 Rust + SQLite 内网服务，接收客户端配置与序列号，按序列号版本化并直观呈现零部件更换。
 - **绿色即开即用**：桌面界面、托盘与上传逻辑都在同一个 `furnace-app.exe` 内，不安装 Windows 服务、不写驱动、不需要管理员权限；关闭窗口收进托盘，从托盘退出或直接结束进程即停止上传，卸载只需删除文件。
 - **配置后上传**：读取 exe 同目录 `furnace-upload.json` 中的收集端地址和上传令牌；打开程序立即上传一次，之后按固定间隔上报。未配置时不上传，也不采集 Windows 产品密钥。
+- **硬盘健康**：展示分区已用空间，以及 NVMe 的剩余寿命、通电时间/次数、累计读写、异常断电、数据错误和严重警告；桌面端与服务端展示口径一致。
+- **GitHub 一键更新**：正式版客户端在“关于”页检查并更新；收集端在管理端顶栏检查并更新，更新源固定为本项目 GitHub Releases，安装包经 `SHA256SUMS.txt` 校验。
 
 ## 为什么做这个
 
@@ -233,7 +235,11 @@ furnace-app version    查看版本
 
 ## 下载
 
-到 [chensnails/furnace Releases](https://github.com/chensnails/furnace/releases) 下载客户端 `furnace_x.y.z_x64.exe`；需要集中收集时再部署 `furnace-server.exe`。客户端**只有一个文件，双击就能用**：界面、托盘和上传逻辑都在其中，不安装服务、不需要管理员权限。把服务端生成的 `furnace-upload.json` 放到同目录即可自动上报。最小化或关闭窗口只会收进托盘，双击托盘图标可还原；从托盘选择“退出”即停止。彻底卸载只需删除 exe。
+到 [chensnails/furnace Releases](https://github.com/chensnails/furnace/releases) 下载客户端 `furnace_x.y.z_x64.exe`；需要集中收集时再部署 `furnace-server_x.y.z_linux-x64`。客户端**只有一个文件，双击就能用**：界面、托盘和上传逻辑都在其中，不安装服务、不需要管理员权限。把服务端生成的 `furnace-upload.json` 放到同目录即可自动上报。最小化或关闭窗口只会收进托盘，双击托盘图标可还原；从托盘选择“退出”即停止。彻底卸载只需删除 exe。
+
+正式版客户端在“关于”页点“检查更新”即可从 GitHub Releases 下载并替换；收集端在管理端顶栏点“检查更新”，发现新版本后点“一键更新”即可。两者都会校验 `SHA256SUMS.txt`；收集端会在替换二进制后自动重启，数据卷不受影响。
+
+> `furnace-app-gl_*.exe` / `furnace-app-gl.exe` 是内置收集端地址与令牌的**固化配置测试包，仅测试使用**，不是正式发行版。它不会自动更新，也不应分发给普通用户；正式版请下载 `furnace_x.y.z_x64.exe`。
 
 **系统要求**：Windows 10 / 11 64 位。界面靠系统的 Microsoft Edge WebView2 运行时显示：Windows 11 自带，大多数 Windows 10 也已经随 Edge 装好了；检测不到时会弹窗提示去微软官网下载。
 

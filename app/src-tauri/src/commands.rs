@@ -336,6 +336,8 @@ pub struct AppInfo {
     pub repository: String,
     /// 历史记录存放目录
     pub data_dir: Option<String>,
+    /// 固化配置测试包（-gl），不支持自动更新
+    pub test_build: bool,
     pub agent: AgentStatus,
 }
 
@@ -345,6 +347,7 @@ pub fn app_info(app: AppHandle) -> AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         repository: env!("CARGO_PKG_REPOSITORY").into(),
         data_dir: history::dir_path(&app).map(|p| p.to_string_lossy().into_owned()),
+        test_build: cfg!(feature = "embedded-gl"),
         agent: agent_status(),
     }
 }

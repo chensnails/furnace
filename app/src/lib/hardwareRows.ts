@@ -1,6 +1,6 @@
 // 把 HardwareInfo 摊成"分类 → 条目组 → 名称/值"三层,配置详情页按它画表格、按行复制
 
-import type { Gpu, HardwareInfo, WifiInfo } from "./api";
+import type { Disk, Gpu, HardwareInfo, WifiInfo } from "./api";
 import {
   UNKNOWN,
   fmtBinary,
@@ -12,7 +12,6 @@ import {
   fmtMbps,
   fmtMhz,
   fmtMts,
-  fmtResolution,
   fmtVram,
   mapOr,
   orUnknown,
@@ -96,6 +95,64 @@ function wifiRates(wifi: WifiInfo): string | null {
   if (wifi.rx_mbps != null) parts.push(`接收 ${fmtMbps(wifi.rx_mbps)}`);
   if (wifi.tx_mbps != null) parts.push(`发送 ${fmtMbps(wifi.tx_mbps)}`);
   return parts.length > 0 ? parts.join(" · ") : null;
+}
+
+/**
+ * 磁盘展示口径与服务器 Dashboard 保持一致：
+ * 容量用厂商标称的十进制单位，已用空间汇总所有读到的分区。
+ */
+function diskUsedSpace(disk: Disk): string | null {
+  const partitions = disk.partitions || [];
+  if (partitions.length === 0) return null;
+  let total = 0;
+  let free = 0;
+  for (const partition of partitions) {
+    const partitionTotal = Number(partition.total_bytes);
+    const partitionFree = Number(partition.free_bytes);
+    if (!Number.isFinite(partitionTotal) || !Number.isFinite(partitionFree)) continue;
+    total += partitionTotal;
+    free += partitionFree;
+  }
+  if (total <= 0) return null;
+  const used = Math.max(0, total - free);
+  return `${fmtDecimal(used)} / ${fmtDecimal(total)} · ${Math.round((used / total) * 100)}%`;
+}
+
+/** 分区明细：与服务器磁盘卡片的分区表同一口径。 */
+function diskPartitionRows(disk: Disk): Row[] {
+  return (disk.partitions || []).map((partition) => {
+    const total = Number(partition.total_bytes);
+    const free = Number(partition.free_bytes);
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free)) {
+      return row(`分区 ${partition.letter}`, null);
+    }
+    const used = Math.max(0, total - free);
+    return row(`分区 ${partition.letter}`, `${fmtDecimal(used)} / ${fmtDecimal(total)} · ${Math.round((used / total) * 100)}%`);
+  });
+}
+
+/** NVMe 健康字段：与服务器硬件卡片的展示项、单位完全一致。 */
+function diskHealthRows(disk: Disk): Row[] {
+  const health = disk.health_detail;
+  if (!health) return [];
+  const hours = Number(health.power_on_hours);
+  const cycles = Number(health.power_cycles);
+  const written = Number(health.written_bytes);
+  const read = Number(health.read_bytes);
+  const life = Number(health.life_left_percent);
+  const unsafe = Number(health.unsafe_shutdowns);
+  const errors = Number(health.media_errors);
+  const critical = Number(health.critical_warning);
+  return [
+    row("剩余寿命", Number.isFinite(life) ? `${life}%` : null),
+    row("通电时间", Number.isFinite(hours) ? `${hours} 小时` : null),
+    row("通电次数", Number.isFinite(cycles) ? `${cycles} 次` : null),
+    row("累计写入", Number.isFinite(written) ? fmtDecimal(written) : null),
+    row("累计读取", Number.isFinite(read) ? fmtDecimal(read) : null),
+    row("异常断电", Number.isFinite(unsafe) ? `${unsafe} 次` : null),
+    row("数据错误", Number.isFinite(errors) ? `${errors} 次` : null),
+    row("严重警告", Number.isFinite(critical) ? String(critical) : null),
+  ];
 }
 
 export function buildSections(info: HardwareInfo): Section[] {
@@ -203,10 +260,13 @@ export function buildSections(info: HardwareInfo): Section[] {
         rows: [
           row("型号", d.model),
           row("容量", mapOr(d.size_bytes, fmtDecimal)),
-          row("类型", d.media),
+          row("已用空间", diskUsedSpace(d)),
+          row("介质", d.media),
           row("接口", d.bus),
           row("健康", d.health),
-          row("分区", d.letters.length > 0 ? d.letters.join(" ") : null),
+          row("盘符", d.letters.length > 0 ? d.letters.join(" ") : null),
+          ...diskPartitionRows(d),
+          ...diskHealthRows(d),
         ],
       })),
     },
@@ -219,12 +279,13 @@ export function buildSections(info: HardwareInfo): Section[] {
         title: orUnknown(d.name),
         badge: d.primary ? "主显示器" : undefined,
         rows: [
-          row("型号", d.name),
+          row("显示器", d.name),
           row("厂商", d.manufacturer),
-          row("分辨率", fmtResolution(d.width, d.height)),
-          row("刷新率", mapOr(d.refresh_hz, (r) => `${r} Hz`)),
-          row("尺寸", mapOr(d.diagonal_inch, fmtInch)),
-          row("主显示器", d.primary ? "是" : "否"),
+          row("生产日期", d.manufactured),
+          row("分辨率", d.width && d.height ? `${d.width} × ${d.height}` : null),
+          row("刷新率", Number(d.refresh_hz) > 0 ? `${d.refresh_hz} Hz` : null),
+          row("尺寸", d.diagonal_inch != null && Number(d.diagonal_inch) > 0 ? fmtInch(d.diagonal_inch) : null),
+          row("主屏", d.primary ? "是" : null),
         ],
       })),
     },

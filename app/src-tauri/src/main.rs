@@ -4,6 +4,7 @@
 mod commands;
 mod history;
 mod upload;
+mod update;
 mod webview2;
 
 fn main() {
@@ -88,6 +89,9 @@ fn run_gui() {
             commands::open_repository,
             commands::open_driver_page,
             commands::open_data_dir,
+            update::check_update,
+            update::download_update,
+            update::install_update,
         ])
         .run(tauri::generate_context!());
     // 没有控制台,出错不能无声闪退:弹窗说明。缺 WebView2 是最常见的原因,单独提示去装

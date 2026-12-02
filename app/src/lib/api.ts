@@ -61,6 +61,24 @@ export interface Gpu {
   driver_date: string | null;
 }
 
+export interface PartitionSpace {
+  letter: string;
+  total_bytes: number;
+  free_bytes: number;
+}
+
+/** NVMe 健康日志(日志页 02h) */
+export interface DiskHealth {
+  power_on_hours: number;
+  power_cycles: number;
+  written_bytes: number;
+  read_bytes: number;
+  life_left_percent: number;
+  unsafe_shutdowns: number;
+  media_errors: number;
+  critical_warning: number;
+}
+
 export interface Disk {
   model: string | null;
   size_bytes: number | null;
@@ -72,6 +90,10 @@ export interface Disk {
   health: string | null;
   /** 如 ["C:", "D:"] */
   letters: string[];
+  /** 各分区已用/总空间;旧快照可能没有该字段 */
+  partitions?: PartitionSpace[];
+  /** 目前只有 NVMe 盘读得到;旧快照可能没有该字段 */
+  health_detail?: DiskHealth | null;
 }
 
 export interface Display {
@@ -82,6 +104,8 @@ export interface Display {
   refresh_hz: number | null;
   diagonal_inch: number | null;
   primary: boolean;
+  /** EDID 生产日期,如 `2023 年第 12 周`;旧快照可能没有该字段 */
+  manufactured?: string | null;
 }
 
 export interface Os {
@@ -310,8 +334,29 @@ export interface AppInfo {
   repository: string;
   /** 历史记录存放目录 */
   data_dir: string | null;
+  /** 固化配置测试包（-gl），不支持自动更新 */
+  test_build: boolean;
   /** 上传配置与运行状态 */
   agent: AgentStatus;
+}
+
+// ---------------------------------------------------------------- 一键更新
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  published_at: string | null;
+  notes: string | null;
+  asset_name: string | null;
+  asset_size: number | null;
+  test_build: boolean;
+}
+
+export interface DownloadedUpdate {
+  version: string;
+  path: string;
+  size: number;
 }
 
 // ---------------------------------------------------------------- 命令
@@ -354,6 +399,12 @@ export const api = {
   openRepository: () => invoke<void>("open_repository"),
   /** 在资源管理器里打开历史记录目录 */
   openDataDir: () => invoke<void>("open_data_dir"),
+  /** 从 GitHub Releases 检查桌面端更新 */
+  checkUpdate: () => invoke<UpdateInfo>("check_update"),
+  /** 下载并校验最新正式版安装包 */
+  downloadUpdate: () => invoke<DownloadedUpdate>("download_update"),
+  /** 替换当前程序并重启；固化测试包会拒绝 */
+  installUpdate: (path: string) => invoke<void>("install_update", { path }),
 };
 
 export function onBenchProgress(cb: (p: Progress) => void): Promise<UnlistenFn> {

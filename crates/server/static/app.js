@@ -32,6 +32,8 @@
   const deleteDialog = byId("delete-dialog");
   const deleteButton = byId("delete-button");
   const toast = byId("toast");
+  const serverUpdateButton = byId("server-update-button");
+  const updateStatus = byId("update-status");
 
   let credentials = readCredentials();
   let clients = [];
@@ -49,6 +51,7 @@
   let filteredClients = [];
   let deviceWindow = null;
   let deviceScrollFrame = 0;
+  let serverUpdateInfo = null;
 
   class AuthError extends Error {}
 
@@ -114,10 +117,71 @@
     status.replaceChildren(element("i"), document.createTextNode(online ? "已连接" : "连接异常"));
   }
 
+  async function checkServerUpdate({ silent = false } = {}) {
+    if (!credentials) return;
+    serverUpdateButton.disabled = true;
+    if (!silent) updateStatus.textContent = "检查中…";
+    try {
+      const data = await api("/api/update/check");
+      serverUpdateInfo = data;
+      updateStatus.textContent = data.update_available ? `可更新 v${data.latest_version}` : `v${data.current_version}`;
+      serverUpdateButton.textContent = data.update_available ? `一键更新 v${data.latest_version}` : "已是最新";
+      serverUpdateButton.classList.toggle("update-available", Boolean(data.update_available));
+      if (!silent) showToast(data.update_available ? `发现新版本 v${data.latest_version}` : "已是最新版本");
+    } catch (error) {
+      if (error instanceof AuthError) return;
+      updateStatus.textContent = "更新检查失败";
+      serverUpdateButton.textContent = "重新检查";
+      serverUpdateButton.classList.remove("update-available");
+      if (!silent) showToast(error.message);
+    } finally {
+      serverUpdateButton.disabled = false;
+    }
+  }
+
+  async function waitForServer() {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      try {
+        const response = await fetch("/api/health", { cache: "no-store" });
+        if (response.ok) {
+          showToast("收集端已恢复，页面即将刷新");
+          setTimeout(() => window.location.reload(), 800);
+          return;
+        }
+      } catch { /* 更新期间连接中断属于预期情况 */ }
+    }
+    updateStatus.textContent = "恢复超时";
+    showToast("服务恢复超时，请手动刷新页面");
+  }
+
+  async function installServerUpdate() {
+    serverUpdateButton.disabled = true;
+    serverUpdateButton.textContent = "正在更新…";
+    updateStatus.textContent = "正在更新…";
+    try {
+      await api("/api/admin/update/install", { method: "POST" });
+      showToast("收集端更新已开始，正在等待服务恢复…");
+    } catch (error) {
+      if (error instanceof AuthError) return;
+      // 替换二进制时旧连接会断开，这种错误是预期内的
+      if (!error.message.includes("无法连接")) showToast(error.message);
+    } finally {
+      serverUpdateButton.disabled = false;
+      await waitForServer();
+    }
+  }
+
+  function onServerUpdateClick() {
+    if (serverUpdateInfo?.update_available) void installServerUpdate();
+    else void checkServerUpdate();
+  }
+
   function showDashboard() {
     loginView.hidden = true;
     dashboardView.hidden = false;
     setConnection(true);
+    void checkServerUpdate({ silent: true });
   }
 
   function showLogin(message = "") {
@@ -138,6 +202,10 @@
     telemetryRequest += 1;
     detailsRequest += 1;
     hardwareRequest += 1;
+    serverUpdateInfo = null;
+    updateStatus.textContent = "版本 —";
+    serverUpdateButton.textContent = "检查更新";
+    serverUpdateButton.classList.remove("update-available");
     if (jsonDialog.open) jsonDialog.close();
     if (deleteDialog.open) deleteDialog.close();
     usernameInput.focus();
@@ -796,11 +864,11 @@
     if (!list.length) return null;
     const total = list.reduce((sum, disk) => sum + Number(disk.size_bytes), 0);
     const usages = list.map(diskUsage).filter(Boolean);
-    if (!usages.length) return `${formatBytes(total)} · ${list.length} 块`;
+    if (!usages.length) return `${formatDecimalBytes(total)} · ${list.length} 块`;
     const used = usages.reduce((sum, usage) => sum + usage.used, 0);
     const capacity = usages.reduce((sum, usage) => sum + usage.total, 0);
-    if (capacity <= 0) return `${formatBytes(total)} · ${list.length} 块`;
-    return `${formatBytes(total)} · 已用 ${formatBytes(used)}/${formatBytes(capacity)} (${Math.round(used / capacity * 100)}%) · ${list.length} 块`;
+    if (capacity <= 0) return `${formatDecimalBytes(total)} · ${list.length} 块`;
+    return `${formatDecimalBytes(total)} · 已用 ${formatDecimalBytes(used)}/${formatDecimalBytes(capacity)} (${Math.round(used / capacity * 100)}%) · ${list.length} 块`;
   }
 
   function healthMetric(label, value, tone, extra) {
@@ -1166,8 +1234,8 @@
           const usage = diskUsage(disk);
           return [
             disk.model,
-            disk.size_bytes ? formatBytes(disk.size_bytes) : null,
-            usage ? `${formatBytes(usage.used)} / ${formatBytes(usage.total)} · ${usage.percent}%` : null,
+            disk.size_bytes ? formatDecimalBytes(disk.size_bytes) : null,
+            usage ? `${formatDecimalBytes(usage.used)} / ${formatDecimalBytes(usage.total)} · ${usage.percent}%` : null,
             disk.media,
             disk.bus,
             disk.health,
@@ -1175,6 +1243,33 @@
           ];
         }),
       ));
+      // 分区明细：桌面端同一口径，便于看每块盘的已用/剩余空间
+      const partitionRows = [];
+      for (const disk of disks) {
+        for (const part of Array.isArray(disk.partitions) ? disk.partitions : []) {
+          const total = Number(part.total_bytes);
+          const free = Number(part.free_bytes);
+          if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(free)) {
+            partitionRows.push([disk.model, part.letter, null, null, null, null]);
+            continue;
+          }
+          const used = Math.max(0, total - free);
+          partitionRows.push([
+            disk.model,
+            part.letter,
+            formatDecimalBytes(total),
+            formatDecimalBytes(used),
+            formatDecimalBytes(free),
+            `${Math.round((used / total) * 100)}%`,
+          ]);
+        }
+      }
+      if (partitionRows.length) {
+        body.append(hardwareTable(
+          ["磁盘", "盘符", "总空间", "已用", "剩余", "使用率"],
+          partitionRows,
+        ));
+      }
       // NVMe 健康数据单独成块:二手验机最关心这几项,做成横向指标条便于扫读
       const healthDisks = disks.filter((disk) => disk.health_detail && typeof disk.health_detail === "object");
       if (healthDisks.length) {
@@ -1195,13 +1290,14 @@
           ));
           grid.append(healthMetric("通电时间", h.power_on_hours !== undefined ? `${Number(h.power_on_hours) || 0} 小时` : null));
           grid.append(healthMetric("通电次数", h.power_cycles !== undefined ? `${Number(h.power_cycles) || 0} 次` : null));
-          grid.append(healthMetric("累计写入", h.written_bytes !== undefined ? formatBytes(h.written_bytes) : null));
+          grid.append(healthMetric("累计写入", h.written_bytes !== undefined ? formatDecimalBytes(h.written_bytes) : null));
+          grid.append(healthMetric("累计读取", h.read_bytes !== undefined ? formatDecimalBytes(h.read_bytes) : null));
           const unsafe = Number(h.unsafe_shutdowns) || 0;
           grid.append(healthMetric("异常断电", h.unsafe_shutdowns !== undefined ? `${unsafe} 次` : null, unsafe > 0 ? "warn" : ""));
           const errors = Number(h.media_errors) || 0;
-          if (errors > 0) grid.append(healthMetric("数据错误", `${errors} 次`, "warn"));
+          grid.append(healthMetric("数据错误", h.media_errors !== undefined ? `${errors} 次` : null, errors > 0 ? "warn" : ""));
           const critical = Number(h.critical_warning) || 0;
-          if (critical > 0) grid.append(healthMetric("严重警告", String(critical), "warn"));
+          grid.append(healthMetric("严重警告", h.critical_warning !== undefined ? String(critical) : null, critical > 0 ? "warn" : ""));
           item.append(head, grid);
           healthList.append(item);
         }
@@ -1396,6 +1492,21 @@
       unit += 1;
     }
     return `${number >= 100 || unit === 0 ? number.toFixed(0) : number.toFixed(1)} ${units[unit]}`;
+  }
+
+  // 硬盘容量/写入量按厂商标称的十进制单位，口径与桌面客户端 fmtDecimal 一致。
+  function formatDecimalBytes(value) {
+    let number = Number(value);
+    if (!Number.isFinite(number) || number < 0) return "—";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let unit = 0;
+    const shown = () => (number >= 100 ? Math.round(number) : Math.round(number * 10) / 10);
+    while (shown() >= 1000 && unit < units.length - 1) {
+      number /= 1000;
+      unit += 1;
+    }
+    const rounded = shown();
+    return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)} ${units[unit]}`;
   }
 
   function formatRate(value) {
@@ -1632,6 +1743,7 @@
   });
   window.addEventListener("resize", () => renderDeviceWindow());
   byId("refresh-button").addEventListener("click", () => loadClients());
+  serverUpdateButton.addEventListener("click", onServerUpdateClick);
   byId("logout-button").addEventListener("click", () => logout());
   compareButton.addEventListener("click", compareSelected);
   deleteButton.addEventListener("click", openDeleteDialog);

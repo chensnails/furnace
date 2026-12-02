@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AppInfo, UploadStatus } from "../lib/api";
+import type { AppInfo, UpdateInfo, UploadStatus } from "../lib/api";
 import { api } from "../lib/api";
 import { errText } from "../lib/format";
 import { FlameMark, IconCheck, IconFolder, IconLink } from "../components/Icons";
@@ -22,6 +22,8 @@ interface Props {
 export default function AboutPage({ uploadStatus, onUpload }: Props) {
   const toast = useToast();
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updating, setUpdating] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -34,6 +36,35 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
     };
   }, [toast]);
 
+  async function checkForUpdate() {
+    setUpdating(true);
+    try {
+      const result = await api.checkUpdate();
+      setUpdate(result);
+      if (result.test_build) {
+        toast({ text: "当前是固化配置测试包（-gl），仅测试使用，不支持自动更新", tone: "info" });
+      }
+    } catch (e) {
+      toast({ text: `检查更新失败:${errText(e)}`, tone: "error" });
+    } finally {
+      setUpdating(false);
+    }
+  }
+
+  async function installUpdate() {
+    if (!update?.update_available) return;
+    setUpdating(true);
+    try {
+      const downloaded = await api.downloadUpdate();
+      await api.installUpdate(downloaded.path);
+      toast({ text: "安装包已就绪，程序正在退出并完成替换" });
+    } catch (e) {
+      toast({ text: `更新失败:${errText(e)}`, tone: "error" });
+    } finally {
+      setUpdating(false);
+    }
+  }
+
   // 显示时去掉协议头;后端还没返回时先用固定地址
   const repoText = (info?.repository ?? "https://github.com/chensnails/furnace").replace(/^https?:\/\//, "");
 
@@ -44,6 +75,51 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
       </div>
       <h1 className="mt-4 text-[26px] font-bold tracking-[0.12em]">炉大师</h1>
       <div className="num mt-1 text-[13px] text-hint">版本 {info?.version ?? "…"}</div>
+      {info?.test_build && (
+        <span className="mt-2 rounded border border-warn/50 px-2 py-0.5 text-xs text-warn">
+          固化配置测试包（-gl）· 仅测试使用 · 不支持自动更新
+        </span>
+      )}
+
+      <div className="mt-5 w-full rounded-md border border-ash-800 bg-ash-900 px-4 py-3 text-left">
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">版本更新</div>
+            <div className="mt-0.5 text-[13px] text-ash-400">
+              {update
+                ? `当前 ${update.current_version} · 最新 ${update.latest_version}`
+                : "更新源：GitHub Releases"}
+            </div>
+          </div>
+          {update?.update_available ? (
+            <button
+              disabled={updating}
+              onClick={installUpdate}
+              className="shrink-0 rounded border border-ember/60 px-3 py-1.5 text-[13px] text-ember transition-colors hover:bg-ember/10 disabled:cursor-not-allowed disabled:text-hint"
+            >
+              {updating ? "更新中…" : "一键更新"}
+            </button>
+          ) : (
+            <button
+              disabled={updating}
+              onClick={checkForUpdate}
+              className="shrink-0 rounded border border-ash-700 px-3 py-1.5 text-[13px] text-ash-400 transition-colors hover:border-ember hover:text-ember disabled:cursor-not-allowed disabled:text-hint"
+            >
+              {updating ? "检查中…" : "检查更新"}
+            </button>
+          )}
+        </div>
+        {update && (
+          <p className="mt-2 line-clamp-2 text-xs text-hint">
+            {update.test_build
+              ? "测试固化包请前往 GitHub Releases 下载正式版后手动替换。"
+              : update.update_available
+                ? `发现新版本 ${update.asset_name ?? ""}，下载后将自动替换并重启。`
+                : "已是最新版本。"}
+          </p>
+        )}
+      </div>
+
       <p className="mt-4 text-[15px] text-ash-400">开源、无广告的电脑配置查看、跑分与内网资产上报工具</p>
       <p className="mt-2 text-[13px] text-hint">
         基于 <span className="num text-ash-400">eternity4719/furnace</span> 二次开发

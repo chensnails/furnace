@@ -157,6 +157,7 @@ pub fn router(state: AppState) -> Router {
         .route("/snapshots/{id}", get(snapshot))
         .route("/compare", get(compare))
         .route("/telemetry", post(ingest_telemetry))
+        .route("/update/check", get(crate::update::check))
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
         .route_layer(DefaultBodyLimit::max(MAX_UPLOAD_BYTES))
@@ -164,6 +165,7 @@ pub fn router(state: AppState) -> Router {
 
     let admin = Router::new()
         .route("/clients/{id}", delete(admin_delete_client))
+        .route("/update/install", post(crate::update::install))
         .fallback(not_found)
         .method_not_allowed_fallback(not_found)
         .route_layer(middleware::from_fn_with_state(

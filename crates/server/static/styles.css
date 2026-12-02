@@ -82,6 +82,7 @@ p { margin-top: 0; }
 .primary:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
 .ghost { min-height: 34px; padding: 7px 13px; border: 1px solid var(--line-strong); border-radius: 9px; background: transparent; color: var(--ink-soft); font-size: 12px; }
 .ghost:hover:not(:disabled) { background: var(--surface-3); border-color: rgba(255,180,92,.45); color: var(--ink); }
+.ghost.update-available { border-color: rgba(255,180,92,.65); color: var(--amber); background: rgba(255,122,47,.08); }
 .danger { min-height: 38px; padding: 9px 17px; border: 1px solid #b95542; border-radius: 9px; background: linear-gradient(180deg, #c75c47, #8e3426); color: #fff2ec; font-weight: 700; }
 .danger:hover:not(:disabled) { filter: brightness(1.08); }
 .compact { min-height: 32px; padding: 6px 12px; font-size: 12px; }
@@ -409,7 +410,7 @@ input:focus { border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255,122,47,
 
 @media (max-width: 600px) {
   .topbar { height: 58px; padding: 0 14px; }
-  .brand span, .status { display: none; }
+  .brand span, .status, #update-status { display: none; }
   .topbar-actions { gap: 8px; }
   .workspace { padding: 20px 14px 36px; }
   .overview h1 { font-size: 23px; }

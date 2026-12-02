@@ -21,6 +21,8 @@ RUN apt-get update \
 
 WORKDIR /data
 COPY --from=builder /src/target/release/furnace-server /usr/local/bin/furnace-server
+COPY docker/entrypoint.sh /usr/local/bin/furnace-entrypoint.sh
+RUN chmod 755 /usr/local/bin/furnace-entrypoint.sh
 
 USER furnace
 VOLUME ["/data"]
@@ -29,5 +31,5 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl --fail --silent http://127.0.0.1:8787/api/health || exit 1
 
-ENTRYPOINT ["furnace-server"]
+ENTRYPOINT ["/usr/local/bin/furnace-entrypoint.sh"]
 CMD ["/data/furnace-server.json"]

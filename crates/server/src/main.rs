@@ -2,6 +2,7 @@ mod api;
 mod config;
 mod db;
 mod error;
+mod update;
 
 use api::{AppState, router};
 use config::LoadedConfig;
