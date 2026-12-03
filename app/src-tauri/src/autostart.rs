@@ -13,6 +13,203 @@ use windows::core::{BSTR, Interface};
 const TASK_NAME: &str = "炉大师-开机自启";
 const ELEVATED_FLAG: &str = "--apply-autostart";
 
+/// 启动时的自启标准化：统一只由计划任务负责，且任务永远指向当前 exe。
+///
+/// 历史版本/手工安装留下的坑有两类：早期构建往 `HKCU\...\Run` 写过 `FurnaceTray`，
+/// 指向当时的开发目录，程序换位置后就成了死项；计划任务本身也可能指向被删掉的旧 exe。
+/// 这里在后台线程里清掉注册表遗留项，并在有管理员权限时把失效任务改指当前 exe
+/// （计划任务以最高权限运行，登录拉起时本身就是管理员，不需要再弹 UAC）。
+pub fn normalize_at_startup() {
+    std::thread::spawn(|| {
+        let _ = std::panic::catch_unwind(|| {
+            cleanup_legacy_run_entries();
+            repair_stale_task();
+        });
+    });
+}
+
+/// 自启相关的轻量日志，写到 `%TEMP%\furnace-autostart.log`；只记关键结论，超 128KB 自动清空。
+fn log(message: &str) {
+    use std::io::Write;
+    let path = std::env::temp_dir().join("furnace-autostart.log");
+    if let Ok(meta) = std::fs::metadata(&path)
+        && meta.len() > 128 * 1024
+    {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let _ = writeln!(file, "[{secs}] {message}");
+    }
+}
+
+/// 删掉 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下指向本程序的遗留值。
+/// 只处理明确是本程序（furnace-clinet / furnace-app）的值，不动其他软件的自启。
+#[cfg(windows)]
+fn cleanup_legacy_run_entries() {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, RegCloseKey, RegDeleteValueW, RegEnumValueW,
+        RegOpenKeyExW,
+    };
+    use windows::core::{HSTRING, PWSTR};
+
+    let sub = HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    let mut key = HKEY::default();
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            &sub,
+            None,
+            KEY_READ | KEY_WRITE,
+            &mut key,
+        )
+    } != ERROR_SUCCESS
+    {
+        return;
+    }
+    let mut index = 0u32;
+    loop {
+        let mut name = [0u16; 512];
+        let mut name_len = name.len() as u32;
+        let mut data = [0u8; 2048];
+        let mut data_len = data.len() as u32;
+        let status = unsafe {
+            RegEnumValueW(
+                key,
+                index,
+                Some(PWSTR(name.as_mut_ptr())),
+                &mut name_len,
+                None,
+                None,
+                Some(data.as_mut_ptr()),
+                Some(&mut data_len),
+            )
+        };
+        // ERROR_NO_MORE_ITEMS 或任何失败都收工
+        if status != ERROR_SUCCESS {
+            break;
+        }
+        index += 1;
+        let value_name = String::from_utf16_lossy(&name[..name_len as usize]);
+        let value_data = String::from_utf16_lossy(unsafe {
+            std::slice::from_raw_parts(data.as_ptr().cast::<u16>(), data_len as usize / 2)
+        });
+        let lower = value_data.to_ascii_lowercase();
+        if !(lower.contains("furnace-clinet") || lower.contains("furnace-app")) {
+            continue;
+        }
+        let value_name = HSTRING::from(&value_name);
+        if unsafe { RegDeleteValueW(key, &value_name) } == ERROR_SUCCESS {
+            log(&format!("已清理注册表遗留自启项：{value_data}"));
+        }
+    }
+    let _ = unsafe { RegCloseKey(key) };
+}
+
+#[cfg(not(windows))]
+fn cleanup_legacy_run_entries() {}
+
+/// 计划任务存在但指向的 exe 已被删除（换目录、改名、清理下载目录）时，改指当前 exe。
+/// 仅在有管理员权限、且原路径确实属于本程序时执行，避免误改别人的任务。
+#[cfg(windows)]
+fn repair_stale_task() {
+    if !is_admin() {
+        log("自启自愈跳过：当前进程不是管理员");
+        return;
+    }
+    let Ok(current) = std::env::current_exe() else {
+        log("自启自愈跳过：取不到当前程序路径");
+        return;
+    };
+    let current = current.to_string_lossy().to_string();
+    let Ok(_com) = ComGuard::new() else {
+        log("自启自愈跳过：COM 初始化失败");
+        return;
+    };
+    let Ok(service) = task_service() else {
+        log("自启自愈跳过：连接任务计划服务失败");
+        return;
+    };
+    let Ok(folder) = (unsafe { service.GetFolder(&BSTR::from("\\")) }) else {
+        log("自启自愈跳过：打开任务根目录失败");
+        return;
+    };
+    let Ok(task) = (unsafe { folder.GetTask(&BSTR::from(TASK_NAME)) }) else {
+        return;
+    };
+    if !unsafe { task.Enabled() }.map(|v| v.0 != 0).unwrap_or(false) {
+        return;
+    }
+    let Some(path) = task_command(&task) else {
+        log("自启自愈跳过：读不到任务里的程序路径");
+        return;
+    };
+    if path.eq_ignore_ascii_case(&current) {
+        return;
+    }
+    let lower = path.to_ascii_lowercase();
+    let ours = lower.contains("furnace-clinet") || lower.contains("furnace-app");
+    if !ours || std::path::Path::new(&path).exists() {
+        return;
+    }
+    match register_task(&service, &folder, &current) {
+        Ok(()) => log(&format!("已把失效的自启任务从 {path} 改指 {current}")),
+        Err(error) => log(&format!("自启任务改指失败：{error}")),
+    }
+}
+
+/// 读取任务动作里的可执行文件路径。
+///
+/// 注意 `IActionCollection::Item` 是 **1 起始**索引，传 0 会返回 0x80070057；
+/// 接口取不到时再退一步解析任务 XML 的 `<Command>`。
+#[cfg(windows)]
+fn task_command(task: &windows::Win32::System::TaskScheduler::IRegisteredTask) -> Option<String> {
+    use windows::Win32::System::TaskScheduler::IExecAction;
+
+    let definition = unsafe { task.Definition() }.ok()?;
+    if let Ok(actions) = unsafe { definition.Actions() }
+        && let Ok(action) = unsafe { actions.get_Item(1) }
+        && let Ok(exec) = action.cast::<IExecAction>()
+    {
+        let mut value = BSTR::default();
+        if unsafe { exec.Path(&mut value) }.is_ok() {
+            let text = value.to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    let mut xml = BSTR::default();
+    if unsafe { definition.XmlText(&mut xml) }.is_ok() {
+        return extract_command(&xml.to_string());
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn repair_stale_task() {}
+
+/// 从任务定义的 XML 里取可执行文件路径（`<Command>` 元素），用作接口取值的兜底。
+#[cfg(windows)]
+fn extract_command(xml: &str) -> Option<String> {
+    let start = xml.find("<Command>")? + "<Command>".len();
+    let end = xml[start..].find("</Command>")? + start;
+    let command = xml[start..end].trim();
+    if command.is_empty() {
+        None
+    } else {
+        Some(command.to_string())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct AutostartStatus {
     /// 计划任务是否存在且已启用
@@ -254,7 +451,7 @@ fn task_service() -> Result<windows::Win32::System::TaskScheduler::ITaskService,
 
 #[cfg(windows)]
 fn query_status() -> Result<AutostartStatus, String> {
-    use windows::Win32::System::TaskScheduler::{IExecAction, IPrincipal, TASK_RUNLEVEL_HIGHEST};
+    use windows::Win32::System::TaskScheduler::{IPrincipal, TASK_RUNLEVEL_HIGHEST};
 
     let current = std::env::current_exe()
         .ok()
@@ -274,24 +471,17 @@ fn query_status() -> Result<AutostartStatus, String> {
         Err(e) => return Err(format!("查询开机自启任务失败：{e}")),
     };
     status.enabled = unsafe { task.Enabled() }.map(|v| v.0 != 0).unwrap_or(false);
-    if let Ok(definition) = unsafe { task.Definition() } {
-        if let Ok(principal) = unsafe { definition.Principal() } {
-            let principal: IPrincipal = principal;
-            let mut level = windows::Win32::System::TaskScheduler::TASK_RUNLEVEL_TYPE(0);
-            if unsafe { principal.RunLevel(&mut level) }.is_ok() {
-                status.admin = level == TASK_RUNLEVEL_HIGHEST;
-            }
-        }
-        if let Ok(actions) = unsafe { definition.Actions() }
-            && let Ok(action) = unsafe { actions.get_Item(0) }
-            && let Ok(exec) = action.cast::<IExecAction>()
-        {
-            let mut path = BSTR::default();
-            if unsafe { exec.Path(&mut path) }.is_ok() {
-                status.path = Some(path.to_string());
-            }
+    if let Ok(definition) = unsafe { task.Definition() }
+        && let Ok(principal) = unsafe { definition.Principal() }
+    {
+        let principal: IPrincipal = principal;
+        let mut level = windows::Win32::System::TaskScheduler::TASK_RUNLEVEL_TYPE(0);
+        if unsafe { principal.RunLevel(&mut level) }.is_ok() {
+            status.admin = level == TASK_RUNLEVEL_HIGHEST;
         }
     }
+    // 动作路径用同一个读取函数（1 起始索引 + XML 兜底），否则界面会一直误报“路径已变化”
+    status.path = task_command(&task);
     status.path_matches = match (&status.path, &current) {
         (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
         _ => false,

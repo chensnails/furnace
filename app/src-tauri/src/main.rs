@@ -25,6 +25,8 @@ fn main() {
         return;
     }
     start_uploader();
+    // 自启统一走计划任务：清掉历史遗留的注册表自启项，任务指向的旧 exe 已被删时自动改指当前程序
+    autostart::normalize_at_startup();
     run_gui();
 }
 
