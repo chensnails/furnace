@@ -102,13 +102,29 @@ async fn run_loop(settings: AgentSettings, stop: Arc<AtomicBool>) -> Result<(), 
 
     let mut inventory_due = Instant::now();
     let mut telemetry_due = Instant::now() + Duration::from_secs(1);
+    // 上传失败不能等一整个间隔才重来:刚开机网络还没起来时失败一次,
+    // 设备可能半小时都不出现在列表里。失败按 15s/60s/300s 退避重试。
+    let mut inventory_failures = 0u32;
 
     while !stop.load(Ordering::Relaxed) {
         let now = Instant::now();
         if now >= inventory_due {
-            inventory_due = now + Duration::from_secs(settings.inventory_interval_seconds);
-            if let Err(error) = upload_inventory(&client, &settings, &client_id).await {
-                log(&format!("硬件配置上传失败：{error}"));
+            match upload_inventory(&client, &settings, &client_id).await {
+                Ok(()) => {
+                    inventory_failures = 0;
+                    inventory_due = now + Duration::from_secs(settings.inventory_interval_seconds);
+                }
+                Err(error) => {
+                    inventory_failures = inventory_failures.saturating_add(1);
+                    log(&format!("硬件配置上传失败：{error}"));
+                    let backoff = match inventory_failures {
+                        1 => 15,
+                        2 => 60,
+                        _ => 300,
+                    };
+                    inventory_due =
+                        now + Duration::from_secs(backoff.min(settings.inventory_interval_seconds));
+                }
             }
         }
         if now >= telemetry_due {
