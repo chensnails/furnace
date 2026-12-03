@@ -229,13 +229,8 @@ pub fn hotfix_installed_on(s: &str) -> Option<String> {
             .checked_sub(UNIX_EPOCH_TICKS)?;
         return Some(unix_to_date(seconds));
     }
-    let date = text
-        .split(|c: char| c == ' ' || c == ',' || c == 'T')
-        .next()?
-        .trim();
-    let parts: Vec<&str> = date
-        .split(|c: char| c == '/' || c == '-' || c == '.')
-        .collect();
+    let date = text.split([' ', ',', 'T']).next()?.trim();
+    let parts: Vec<&str> = date.split(['/', '-', '.']).collect();
     if parts.len() != 3 {
         return None;
     }
