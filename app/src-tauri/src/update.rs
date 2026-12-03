@@ -4,7 +4,7 @@
 use furnace_protocol::version_newer;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -234,17 +234,32 @@ pub async fn install_update(app: AppHandle, path: String) -> Result<(), String> 
             return Err("安装包不在更新目录中，已拒绝执行".into());
         }
         let current = std::env::current_exe().map_err(|e| format!("读取当前程序路径失败：{e}"))?;
-        // 批处理文件名带进程号，避免多实例/多用户互相覆盖
-        let batch = std::env::temp_dir().join(format!("furnace-update-{}.bat", std::process::id()));
-        let script = format!(
-            "@echo off\r\ntimeout /t 1 /nobreak >nul\r\nmove /Y \"{new}\" \"{current}\" >nul\r\nif errorlevel 1 goto :fail\r\nstart \"\" \"{current}\"\r\nexit /b 0\r\n:fail\r\necho furnace update failed > \"%TEMP%\\furnace-update-error.txt\"\r\nexit /b 1\r\n",
-            new = batch_arg(&canonical),
-            current = batch_arg(&current),
-        );
-        std::fs::write(&batch, script).map_err(|e| format!("写入更新脚本失败：{e}"))?;
-        Command::new("cmd")
-            .args(["/C", "start", "", "/min"])
-            .arg(&batch)
+
+        // 直接 move 正在运行的 exe 会“拒绝访问”；cmd 的 start 在 GUI 进程里
+        // 偶发“内存资源不足”还会闪黑框。交给后台脚本等待退出后重试替换。
+        let script =
+            std::env::temp_dir().join(format!("furnace-update-{}.ps1", std::process::id()));
+        // PowerShell 5.1 把无 BOM 的 UTF-8 当 ANSI 读，中文提示会乱码甚至语法错。
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(UPDATE_SCRIPT.as_bytes());
+        std::fs::write(&script, bytes).map_err(|e| format!("写入更新脚本失败：{e}"))?;
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(&script)
+            .arg("-OldPid")
+            .arg(std::process::id().to_string())
+            .arg("-Source")
+            .arg(&canonical)
+            .arg("-Target")
+            .arg(&current)
             .spawn()
             .map_err(|e| format!("启动更新程序失败：{e}"))?;
         app.exit(0);
@@ -252,8 +267,48 @@ pub async fn install_update(app: AppHandle, path: String) -> Result<(), String> 
     }
 }
 
-/// 批处理里用双引号包路径；路径本身含 `"` 时无法安全转义，直接拒绝（正常路径不会出现）。
+/// 后台替换脚本：等旧进程退出 → 重试覆盖 exe → 启动新版本，全程写日志便于排查。
 #[cfg(windows)]
-fn batch_arg(path: &Path) -> String {
-    path.display().to_string()
+const UPDATE_SCRIPT: &str = r#"param([int]$OldPid, [string]$Source, [string]$Target)
+$ErrorActionPreference = 'Continue'
+$log = Join-Path $env:TEMP 'furnace-update.log'
+function Log($message) {
+    Add-Content -LiteralPath $log -Value ("[{0}] {1}" -f (Get-Date -Format s), $message) -Encoding UTF8
 }
+Log "update start pid=$OldPid"
+for ($i = 0; $i -lt 40; $i++) {
+    if (-not (Get-Process -Id $OldPid -ErrorAction SilentlyContinue)) { break }
+    Start-Sleep -Milliseconds 500
+}
+Start-Sleep -Milliseconds 800
+$lastError = ''
+$done = $false
+for ($i = 0; $i -lt 30; $i++) {
+    try {
+        [System.IO.File]::Copy($Source, $Target, $true)
+        $done = $true
+        break
+    } catch {
+        $lastError = $_.Exception.Message
+        Start-Sleep -Milliseconds 500
+    }
+}
+if (-not $done) {
+    Log "replace failed: $lastError"
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show(
+            "自动替换失败，请手动下载安装包覆盖原程序。`n`n日志：$log`n$lastError",
+            '炉大师更新失败', 'OK', 'Exclamation')
+    } catch {}
+    exit 1
+}
+Log 'replaced'
+try {
+    Start-Process -FilePath $Target
+    Log 'started'
+} catch {
+    Log ("start failed: " + $_.Exception.Message)
+    exit 1
+}
+"#;
