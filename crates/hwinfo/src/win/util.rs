@@ -35,6 +35,23 @@ pub fn query<T: serde::de::DeserializeOwned>(
         .map_err(|e| format!("WMI 查询失败({wql}):{e}"))
 }
 
+/// 依次尝试多条 WQL,返回第一条成功的;全部失败时返回最后一条错误。
+/// 不同 Windows 版本的 WMI 类属性集合不一致,SELECT 里带一个不存在的字段
+/// 整段查询就会失败,所以关键项准备从精确到宽松的多个版本。
+pub fn query_first_ok<T: serde::de::DeserializeOwned>(
+    con: &WMIConnection,
+    wqls: &[&str],
+) -> Result<Vec<T>, String> {
+    let mut last = "无可用 WMI 查询".to_string();
+    for wql in wqls {
+        match con.raw_query::<T>(wql) {
+            Ok(rows) => return Ok(rows),
+            Err(e) => last = format!("WMI 查询失败({wql}):{e}"),
+        }
+    }
+    Err(last)
+}
+
 /// 以 0 结尾的 UTF-16 数组转字符串。
 pub fn wide(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());

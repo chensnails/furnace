@@ -10,6 +10,7 @@ pub(crate) mod disk;
 mod display;
 mod gpu;
 mod memory;
+mod netapi;
 mod nvme;
 mod os;
 pub(crate) mod power;
@@ -28,8 +29,9 @@ pub use util::local_time_text;
 
 type SectionResult<T> = Result<T, String>;
 
-/// 从开始采集算起最多等这么久;某项 WMI 查询卡住时其余项照常出结果
-const TIMEOUT: Duration = Duration::from_secs(2);
+/// 从开始采集算起最多等这么久;某项 WMI 查询卡住时其余项照常出结果。
+/// 慢机器上 WMI 初始化本身就要 1~2 秒,2 秒会把网卡/补丁这类正常查询误判成超时。
+const TIMEOUT: Duration = Duration::from_secs(5);
 
 /// 一项采集线程发回来的结果(线程 panic 也会被接住发回来)
 type Sent<T> = std::thread::Result<SectionResult<T>>;
@@ -52,7 +54,7 @@ pub fn collect() -> HardwareInfo {
     let os = spawn(os::collect);
     let battery = spawn(power::collect_battery);
     let computer = spawn(devices::collect_computer);
-    let network = spawn(devices::collect_network);
+    let network = spawn(netapi::collect);
     let audio = spawn(devices::collect_audio);
     let installed_programs = spawn(software::collect_installed_programs);
     let hotfixes = spawn(software::collect_hotfixes);

@@ -98,39 +98,66 @@ fn compact_date(raw: &str) -> Option<String> {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct HotfixRow {
+    #[serde(default)]
     hot_fix_id: Option<String>,
+    #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
     installed_on: Option<String>,
+    #[serde(default)]
     install_date: Option<String>,
 }
 
+/// WMI 查询按兼容性从高到低尝试。部分 Windows 版本的
+/// `Win32_QuickFixEngineering` 没有 InstallDate/InstalledOn 属性,
+/// SELECT 里只要带一个不存在的字段整段查询就会失败。
+const HOTFIX_QUERIES: [&str; 5] = [
+    "SELECT HotFixID, Description, InstalledOn, InstallDate FROM Win32_QuickFixEngineering",
+    "SELECT HotFixID, Description, InstalledOn FROM Win32_QuickFixEngineering",
+    "SELECT HotFixID, Description FROM Win32_QuickFixEngineering",
+    "SELECT HotFixID FROM Win32_QuickFixEngineering",
+    "SELECT * FROM Win32_QuickFixEngineering",
+];
+
 pub fn collect_hotfixes() -> SectionResult<Vec<WindowsHotfix>> {
-    let con = util::wmi(r"ROOT\CIMV2")?;
-    let rows: Vec<HotfixRow> = util::query(
-        &con,
-        "SELECT HotFixID, Description, InstalledOn, InstallDate FROM Win32_QuickFixEngineering",
-    )?;
-    let mut hotfixes = rows
-        .into_iter()
-        .filter_map(|row| {
-            let id = row.hot_fix_id.as_deref().and_then(parse::clean)?;
-            // InstallDate 是标准 CIM DATETIME,比区域化的 InstalledOn 可靠;两者都不认识才留空
-            let installed_on = row
-                .install_date
-                .as_deref()
-                .and_then(parse::cim_date)
-                .or_else(|| {
-                    row.installed_on
-                        .as_deref()
-                        .and_then(parse::hotfix_installed_on)
-                });
-            Some(WindowsHotfix {
-                id: Some(id),
-                description: parse::clean_opt(row.description),
-                installed_on,
+    let mut last_error = String::from("无可用 WMI 查询");
+    let mut rows: Vec<HotfixRow> = Vec::new();
+    // 连接失败也继续走注册表兜底,不能直接返回错误。
+    if let Ok(con) = util::wmi(r"ROOT\CIMV2") {
+        match util::query_first_ok::<HotfixRow>(&con, &HOTFIX_QUERIES) {
+            Ok(found) => rows = found,
+            Err(e) => last_error = e,
+        }
+    }
+    let mut hotfixes = if rows.is_empty() {
+        // WMI 被禁用/查询全失败时,注册表里还留着 KB 安装记录。
+        let from_registry = registry_hotfixes();
+        if from_registry.is_empty() {
+            return Err(last_error);
+        }
+        from_registry
+    } else {
+        rows.into_iter()
+            .filter_map(|row| {
+                let id = row.hot_fix_id.as_deref().and_then(parse::clean)?;
+                // InstallDate 是标准 CIM DATETIME,比区域化的 InstalledOn 可靠;两者都不认识才留空
+                let installed_on = row
+                    .install_date
+                    .as_deref()
+                    .and_then(parse::cim_date)
+                    .or_else(|| {
+                        row.installed_on
+                            .as_deref()
+                            .and_then(parse::hotfix_installed_on)
+                    });
+                Some(WindowsHotfix {
+                    id: Some(id),
+                    description: parse::clean_opt(row.description),
+                    installed_on,
+                })
             })
-        })
-        .collect::<Vec<_>>();
+            .collect::<Vec<_>>()
+    };
     hotfixes.sort_by(|a, b| {
         b.installed_on
             .cmp(&a.installed_on)
@@ -138,6 +165,35 @@ pub fn collect_hotfixes() -> SectionResult<Vec<WindowsHotfix>> {
     });
     hotfixes.dedup_by(|a, b| a.id == b.id);
     Ok(hotfixes)
+}
+
+/// 注册表兜底:`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Hotfix\KBxxxx`
+/// 的 Installed 有两种形态,DWORD 是 Unix 秒,REG_BINARY 是 FILETIME。
+fn registry_hotfixes() -> Vec<WindowsHotfix> {
+    const ROOT: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Hotfix";
+    let mut result = Vec::new();
+    for name in util::reg_subkeys(HKEY_LOCAL_MACHINE, ROOT, None) {
+        let Some(id) = parse::clean_opt(Some(name)) else {
+            continue;
+        };
+        if !id.to_ascii_uppercase().starts_with("KB") {
+            continue;
+        }
+        let path = format!(r"{ROOT}\{id}");
+        let installed_on = util::reg_dword_at(HKEY_LOCAL_MACHINE, &path, "Installed")
+            .map(|secs| parse::unix_to_date(secs.into()))
+            .or_else(|| {
+                let bytes = util::reg_binary(&path, "Installed")?;
+                let filetime = u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?);
+                parse::hotfix_installed_on(&format!("{filetime:016X}"))
+            });
+        result.push(WindowsHotfix {
+            id: Some(id),
+            description: None,
+            installed_on,
+        });
+    }
+    result
 }
 
 #[cfg(test)]
