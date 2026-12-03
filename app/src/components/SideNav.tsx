@@ -6,7 +6,7 @@ export type Tab = "home" | "detail" | "serials" | "history" | "about";
 const MAIN: { key: Tab; label: string; icon: ReactNode }[] = [
   { key: "home", label: "总览", icon: <IconOverview /> },
   { key: "detail", label: "详情", icon: <IconDetail /> },
-  { key: "serials", label: "序列码", icon: <IconSerial /> },
+  { key: "serials", label: "标识", icon: <IconSerial /> },
   { key: "history", label: "历史", icon: <IconHistory /> },
 ];
 

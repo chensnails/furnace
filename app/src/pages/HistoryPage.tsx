@@ -57,7 +57,7 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
     // 列表新的在前,所以 picked[1] 是较早的
     const [newer, older] = picked[0].started_at >= picked[1].started_at ? picked : [picked[1], picked[0]];
     return (
-      <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-5 pb-4">
+      <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-3 pb-4">
         <div className="flex items-center gap-3">
           <button
             className="flex items-center gap-1.5 text-xs text-ash-400 hover:text-ink"
@@ -74,7 +74,7 @@ export default function HistoryPage({ records, error, onReload, onOpen, onDelete
   }
 
   return (
-    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-5 pb-4">
+    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-3 pb-4">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-[18px] font-semibold">历史记录</h2>
         <span className="text-xs text-ash-400">

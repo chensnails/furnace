@@ -154,7 +154,7 @@ export interface Computer {
   model: string | null;
 }
 
-/** 物理网卡(不含虚拟网卡);配置收集端后随完整配置上传 */
+/** 物理网卡(不含虚拟网卡);配置收集端后随完整配置同步 */
 export interface NetAdapter {
   name: string | null;
   connected: boolean;
@@ -206,7 +206,7 @@ export interface HardwareInfo {
   elapsed_ms: number;
 }
 
-// ---------------------------------------------------------------- 硬件序列号
+// ---------------------------------------------------------------- 设备标识
 
 export interface DeviceSerial {
   name: string | null;
@@ -345,7 +345,7 @@ export interface AppInfo {
   repository: string;
   /** 历史记录存放目录 */
   data_dir: string | null;
-  /** 上传配置与运行状态 */
+  /** 同步配置与运行状态 */
   agent: AgentStatus;
 }
 
@@ -388,10 +388,10 @@ export interface AutostartStatus {
 
 export const api = {
   getHardwareInfo: () => invoke<HardwareInfo>("get_hardware_info"),
-  /** 默认开启的本地序列号采集,独立于普通硬件配置 */
+  /** 默认开启的本机设备标识采集,独立于普通硬件配置 */
   getSerialInfo: () => invoke<SerialInfo>("get_serial_info"),
   uploadStatus: () => invoke<UploadStatus>("upload_status"),
-  /** 配置了 furnace-upload.json 时,上传普通配置和序列号 */
+  /** 配置了 furnace-upload.json 时,同步普通配置和设备标识 */
   uploadInventory: (info: HardwareInfo, serials: SerialInfo) =>
     invoke<UploadStatus>("upload_inventory", { hardware: info, serials }),
   /** 一键复制用的纯文本配置单 */
@@ -406,7 +406,7 @@ export const api = {
   deleteHistory: (id: string) => invoke<void>("delete_history", { id }),
   /** 导出到"下载"文件夹,返回文件路径。直接传记录本身,没存进历史的结果也能导出 */
   exportJson: (record: BenchRecord) => invoke<string>("export_json", { record }),
-  /** 导出本地序列号到"下载"文件夹,返回文件路径 */
+  /** 导出本机设备标识到"下载"文件夹,返回文件路径 */
   exportSerialJson: (info: SerialInfo) => invoke<string>("export_serial_json", { info }),
   /** pngBase64 可以带 "data:image/png;base64," 前缀 */
   exportPng: (id: string, pngBase64: string) => invoke<string>("export_png", { id, pngBase64 }),

@@ -66,7 +66,7 @@ export default function DetailPage({ info, infoError, onRetryInfo }: Props) {
   }
 
   return (
-    <div className="page-in mx-auto flex h-full w-full max-w-[1120px] min-h-0 gap-5 px-6 pt-4 pb-3">
+    <div className="page-in mx-auto flex h-full w-full max-w-[1120px] min-h-0 gap-5 px-6 pt-2 pb-3">
       {/* 分类 */}
       <nav className="flex w-[132px] shrink-0 flex-col gap-0.5 overflow-y-auto" aria-label="配置分类">
         {sections.map((s) => {

@@ -132,7 +132,7 @@ export default function BenchPage(props: Props) {
   const curIdx = current != null && options ? options.categories.indexOf(current) : -1;
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-[1000px] min-h-0 flex-col px-6 pt-6 pb-4">
+    <div className="mx-auto flex h-full w-full max-w-[1000px] min-h-0 flex-col px-6 pt-4 pb-4">
       {/* 当前阶段 + 已用时间 */}
       <div className="flex items-end gap-6">
         <div className="min-w-0 flex-1">

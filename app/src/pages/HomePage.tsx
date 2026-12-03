@@ -1,11 +1,10 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import type { BenchRecord, GpuAdapter, HardwareInfo, UploadStatus, Volume } from "../lib/api";
+import type { BenchRecord, GpuAdapter, HardwareInfo, Volume } from "../lib/api";
 import { CATEGORY_NAMES, api } from "../lib/api";
 import { errText, fmtDate, fmtNumber } from "../lib/format";
 import { BENCH_ORDER, headline } from "../lib/metrics";
 import BenchOptionsPanel, { needBytes, type UiBenchOptions } from "../components/BenchOptionsPanel";
 import ConfigSheet, { ConfigSheetSkeleton } from "../components/ConfigSheet";
-import UploadStatusCard from "../components/UploadStatusCard";
 import { IconAlert, IconChevron, IconSerial } from "../components/Icons";
 
 interface Props {
@@ -19,12 +18,10 @@ interface Props {
   onOpenResult: (r: BenchRecord) => void;
   onOpenDetail: () => void;
   onOpenSerials: () => void;
-  uploadStatus: UploadStatus | null;
-  onUpload: () => void;
 }
 
 export default function HomePage(props: Props) {
-  const { info, infoError, onRetryInfo, latest, opts, setOpts, onStart, onOpenResult, onOpenDetail, onOpenSerials, uploadStatus, onUpload } = props;
+  const { info, infoError, onRetryInfo, latest, opts, setOpts, onStart, onOpenResult, onOpenDetail, onOpenSerials } = props;
   const [showOpts, setShowOpts] = useState(false);
   const [disks, setDisks] = useState<Volume[] | null>(null);
   const [gpus, setGpus] = useState<GpuAdapter[] | null>(null);
@@ -79,7 +76,7 @@ export default function HomePage(props: Props) {
   }
 
   return (
-    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-3 px-6 pt-4 pb-4">
+    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-3 px-6 pt-2 pb-4">
       {/* 跑分条:一行放下按钮、选项和上次跑分 */}
       <section className="relative overflow-hidden rounded-md border border-ash-800 bg-ash-900 px-4 py-3">
         <div
@@ -193,11 +190,10 @@ export default function HomePage(props: Props) {
       >
         <IconSerial className="h-4 w-4 shrink-0 text-ember" />
         <span className="min-w-0 flex-1 text-[13px] text-ash-400">
-          序列码采集已默认开启；配置收集端后会随普通配置一起上传，不进入跑分记录和分享图。
+          查看本机设备标识：整机、主板、BIOS、硬盘、内存与显示器。
         </span>
-        <span className="shrink-0 text-[13px] text-ember">查看序列码 →</span>
+        <span className="shrink-0 text-[13px] text-ember">查看设备标识 →</span>
       </button>
-      <UploadStatusCard status={uploadStatus} onUpload={onUpload} />
 
       {/* 配置单 */}
       {infoError && !info && (

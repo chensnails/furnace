@@ -23,7 +23,7 @@ export default function SerialsPage({ info, error, loading, onReload }: Props) {
   async function copyAll() {
     if (!info) return;
     const ok = await copyText(JSON.stringify(info, null, 2));
-    toast({ text: ok ? "序列码 JSON 已复制" : "复制失败,剪贴板不可用", tone: ok ? "info" : "error" });
+    toast({ text: ok ? "设备标识已复制到剪贴板" : "复制失败,剪贴板不可用", tone: ok ? "info" : "error" });
   }
 
   async function exportJson() {
@@ -32,7 +32,7 @@ export default function SerialsPage({ info, error, loading, onReload }: Props) {
     try {
       const path = await api.exportSerialJson(info);
       toast({
-        text: "序列码已导出到下载文件夹",
+        text: "设备标识已导出到下载文件夹",
         sub: path,
         action: { label: "定位文件", onClick: () => api.revealPath(path).catch(() => {}) },
       });
@@ -55,11 +55,11 @@ export default function SerialsPage({ info, error, loading, onReload }: Props) {
     : [];
 
   return (
-    <div className="page-in mx-auto h-full w-full max-w-[1040px] overflow-y-auto px-6 pt-5 pb-8">
+    <div className="page-in mx-auto h-full w-full max-w-[1040px] overflow-y-auto px-6 pt-3 pb-8">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-[22px] font-semibold">硬件序列码</h1>
-        <span className="rounded-full border border-ember/40 bg-ember/10 px-2.5 py-1 text-xs text-heat-3">
-          默认开启 · 敏感信息
+        <h1 className="text-[22px] font-semibold">设备标识</h1>
+        <span className="rounded-full border border-ash-700 bg-ash-900 px-2.5 py-1 text-xs text-ash-400">
+          本机读取
         </span>
         {loading && <span className="text-xs text-ash-400">正在采集…</span>}
         <div className="ml-auto flex flex-wrap gap-2">
@@ -77,22 +77,22 @@ export default function SerialsPage({ info, error, loading, onReload }: Props) {
         </div>
       </div>
 
-      <div className="mt-4 flex items-start gap-2.5 rounded-md border border-warn/40 bg-warn/10 px-4 py-3 text-[13px] leading-relaxed text-ash-400">
-        <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
+      <div className="mt-4 flex items-start gap-2.5 rounded-md border border-ash-800 bg-ash-900 px-4 py-3 text-[13px] leading-relaxed text-ash-400">
+        <IconAlert className="mt-0.5 h-4 w-4 shrink-0 text-hint" />
         <div>
-          序列号属于设备敏感信息。本页在程序启动时自动采集；配置收集端后会随普通配置上传到你指定的内网服务器。
-          未配置服务器时仅保留在当前程序内存中。序列号不会写入跑分历史、分享图或普通配置复制。
+          以下标识由设备固件提供，用于区分同型号的不同设备；未提供时显示为“未知”。
+          内容可在本页复制或导出，不写入跑分记录与分享图。
         </div>
       </div>
 
       {error && (
         <div className="mt-4 rounded-md border border-fail/50 bg-fail/10 px-4 py-3 text-sm text-fail">
-          读取序列码失败：{error}
+          读取设备标识失败：{error}
         </div>
       )}
 
       {!info && !error && (
-        <div className="mt-8 text-center text-ash-400">{loading ? "正在读取本机序列码…" : "暂无序列码数据"}</div>
+        <div className="mt-8 text-center text-ash-400">{loading ? "正在读取本机设备标识…" : "暂无设备标识数据"}</div>
       )}
 
       {info && (
@@ -118,7 +118,7 @@ export default function SerialsPage({ info, error, loading, onReload }: Props) {
             <span>
               用时 <span className="num">{info.elapsed_ms}</span> ms
             </span>
-            <span>CPU 与显卡通常没有可可靠读取的序列号接口，因此不采集。</span>
+            <span>CPU 与显卡通常没有可读取的设备标识接口，因此不采集。</span>
           </div>
         </>
       )}
@@ -172,7 +172,7 @@ function SerialRow({ device, label }: { device: DeviceSerial; label: string }) {
         <button
           onClick={copy}
           disabled={!device.serial}
-          aria-label={`复制${label}序列号`}
+          aria-label={`复制${label}设备标识`}
           className={`flex shrink-0 items-center gap-1 rounded border px-1.5 py-px text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
             copied ? "border-rise/50 text-rise" : "border-ash-700 text-ash-400 hover:border-ember hover:text-ember"
           }`}

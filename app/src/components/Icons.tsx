@@ -237,7 +237,7 @@ export function IconDetail({ className }: P) {
   );
 }
 
-/** 导航:序列码 */
+/** 导航:设备标识 */
 export function IconSerial({ className }: P) {
   return (
     <svg {...base} className={className}>

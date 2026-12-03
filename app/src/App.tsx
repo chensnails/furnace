@@ -4,6 +4,7 @@ import { api } from "./lib/api";
 import { errText } from "./lib/format";
 import { BENCH_ORDER } from "./lib/metrics";
 import SideNav, { type Tab } from "./components/SideNav";
+import SyncStatusChip from "./components/SyncStatusChip";
 import { ToastProvider, useToast } from "./components/Toast";
 import type { UiBenchOptions } from "./components/BenchOptionsPanel";
 import HomePage from "./pages/HomePage";
@@ -120,11 +121,31 @@ function Shell() {
   }, [loadInfo, loadSerials, refreshing, toast]);
 
   const uploadNow = useCallback(async (hardware: HardwareInfo, serials: SerialInfo) => {
-    setUploadStatus((previous) => previous ? { ...previous, state: "uploading", message: "正在连接收集端…" } : previous);
+    setUploadStatus((previous) => ({
+      configured: previous?.configured ?? true,
+      state: "uploading",
+      message: "正在连接收集端…",
+      config_path: previous?.config_path ?? null,
+      server_url: previous?.server_url ?? null,
+      client_id: previous?.client_id ?? null,
+      last_upload_at: previous?.last_upload_at ?? null,
+      snapshot_id: previous?.snapshot_id ?? null,
+      change_count: previous?.change_count ?? null,
+    }));
     try {
       setUploadStatus(await api.uploadInventory(hardware, serials));
     } catch (e) {
-      setUploadStatus((previous) => previous ? { ...previous, state: "error", message: errText(e) } : previous);
+      setUploadStatus((previous) => ({
+        configured: previous?.configured ?? true,
+        state: "error",
+        message: errText(e),
+        config_path: previous?.config_path ?? null,
+        server_url: previous?.server_url ?? null,
+        client_id: previous?.client_id ?? null,
+        last_upload_at: previous?.last_upload_at ?? null,
+        snapshot_id: previous?.snapshot_id ?? null,
+        change_count: previous?.change_count ?? null,
+      }));
     }
   }, []);
 
@@ -224,7 +245,14 @@ function Shell() {
         onRefresh={() => void refreshAll()}
         refreshing={refreshing}
       />
-      <main className="forge-glow min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="relative z-20 flex h-9 shrink-0 items-center justify-end px-5">
+          <SyncStatusChip
+            status={uploadStatus}
+            onSync={() => info && serials && void uploadNow(info, serials)}
+          />
+        </header>
+        <main className="forge-glow min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
         {page.name === "home" && (
           <HomePage
             info={info}
@@ -237,8 +265,6 @@ function Shell() {
             onOpenResult={(record) => setPage({ name: "result", record, from: "home" })}
             onOpenDetail={() => navigate("detail")}
             onOpenSerials={() => navigate("serials")}
-            uploadStatus={uploadStatus}
-            onUpload={() => info && serials && void uploadNow(info, serials)}
           />
         )}
         {page.name === "detail" && <DetailPage info={info} infoError={infoError} onRetryInfo={loadInfo} />}
@@ -311,13 +337,9 @@ function Shell() {
             onGoHome={() => navigate("home")}
           />
         )}
-        {page.name === "about" && (
-          <AboutPage
-            uploadStatus={uploadStatus}
-            onUpload={() => info && serials && void uploadNow(info, serials)}
-          />
-        )}
-      </main>
+        {page.name === "about" && <AboutPage />}
+        </main>
+      </div>
     </div>
   );
 }

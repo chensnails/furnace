@@ -1,25 +1,18 @@
 import { useEffect, useState } from "react";
-import type { AppInfo, AutostartStatus, UpdateInfo, UploadStatus } from "../lib/api";
+import type { AppInfo, AutostartStatus, UpdateInfo } from "../lib/api";
 import { api } from "../lib/api";
 import { errText } from "../lib/format";
 import { FlameMark, IconCheck, IconFolder, IconLink } from "../components/Icons";
-import UploadStatusCard from "../components/UploadStatusCard";
 import { useToast } from "../components/Toast";
 
 const PRINCIPLES: [string, string][] = [
-  ["本机优先", "不连接官方云服务；数据只发往你配置的收集端"],
+  ["本机优先", "不连接官方云服务，数据仅保存在本机或你指定的服务器"],
   ["绿色即用", "单文件运行，不安装服务、不写驱动；管理员权限仅开机自启可选"],
-  ["随开随传", "打开程序即按配置上传，关闭或从托盘退出后即停止"],
-  ["默认采集序列码", "配置收集端后随全量详细配置一起上传"],
-  ["本机系统清单", "IP、MAC、程序与补丁仅发送到你配置的服务器"],
+  ["即开即用", "打开程序即完成本机信息采集，关闭或从托盘退出后即停止"],
+  ["本机清单", "IP、MAC、程序与补丁均采集自本机，可在详情页查看"],
 ];
 
-interface Props {
-  uploadStatus: UploadStatus | null;
-  onUpload: () => void;
-}
-
-export default function AboutPage({ uploadStatus, onUpload }: Props) {
+export default function AboutPage() {
   const toast = useToast();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
@@ -89,7 +82,7 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
   const repoText = (info?.repository ?? "https://github.com/chensnails/furnace").replace(/^https?:\/\//, "");
 
   return (
-    <div className="page-in mx-auto flex w-full max-w-[600px] flex-col items-center px-6 pt-12 pb-10 text-center">
+    <div className="page-in mx-auto flex w-full max-w-[600px] flex-col items-center px-6 pt-8 pb-10 text-center">
       <div className="flex h-[76px] w-[76px] items-center justify-center rounded-2xl border border-ash-800 bg-ash-900 shadow-[inset_0_-16px_28px_-14px_rgba(255,106,26,0.5)]">
         <FlameMark className="h-11 w-11" />
       </div>
@@ -179,11 +172,7 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
         <span className="text-xs text-hint">在浏览器中打开</span>
       </button>
 
-      <div className="mt-6 w-full text-left">
-        <UploadStatusCard status={uploadStatus} onUpload={onUpload} detailed />
-      </div>
-
-      <ul className="mt-8 grid w-full grid-cols-2 gap-x-6 gap-y-4 text-left">
+      <ul className="mt-6 grid w-full grid-cols-2 gap-x-6 gap-y-4 text-left">
         {PRINCIPLES.map(([title, desc]) => (
           <li key={title} className="flex gap-2.5">
             <span className="mt-[3px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-ember/15 text-ember">
@@ -213,16 +202,6 @@ export default function AboutPage({ uploadStatus, onUpload }: Props) {
             <IconFolder className="h-4 w-4" />
             打开文件夹
           </button>
-        </div>
-        <div className="flex items-center gap-4 px-4 py-3">
-          <dt className="w-16 shrink-0 text-[13px] text-ash-400">上传状态</dt>
-          <dd className="text-[13px]">
-            {info
-              ? info.agent.running
-                ? "已配置收集端，随程序运行"
-                : "未配置（仅本机查看）"
-              : "…"}
-          </dd>
         </div>
         <div className="flex items-center gap-4 px-4 py-3">
           <dt className="w-16 shrink-0 text-[13px] text-ash-400">许可证</dt>

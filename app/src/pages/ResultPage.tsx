@@ -49,7 +49,7 @@ export default function ResultPage({ record, saveError, back }: Props) {
   const machine = machineRows(record.machine);
 
   return (
-    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-5 pb-4">
+    <div className="page-in mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-6 pt-3 pb-4">
       {back && (
         <button
           className="flex items-center gap-1.5 self-start text-xs text-ash-400 hover:text-ink"
