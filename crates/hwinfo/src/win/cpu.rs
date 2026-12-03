@@ -70,7 +70,10 @@ pub fn collect() -> SectionResult<Cpu> {
 
 /// WMI 的 `MaxClockSpeed` 是标称最大频率,不能当基础频率用;
 /// CPUID 0x16 的基础/最大频率只对部分 Intel 有效,所以最大频率以 WMI 为主、CPUID 兜底。
-fn assign_frequencies(wmi_max: Option<u32>, cpuid: Option<(u32, u32)>) -> (Option<u32>, Option<u32>) {
+fn assign_frequencies(
+    wmi_max: Option<u32>,
+    cpuid: Option<(u32, u32)>,
+) -> (Option<u32>, Option<u32>) {
     let plausible = |value: u32| (1..=10_000).contains(&value);
     let wmi_max = wmi_max.filter(|&value| plausible(value));
     let base = cpuid.and_then(|(base, _)| plausible(base).then_some(base));

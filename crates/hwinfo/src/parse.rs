@@ -68,7 +68,11 @@ pub fn clean_serial(s: &str) -> Option<String> {
     let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = compact.as_bytes();
     // 固件里常见的"未烧录"填充值;长度太短的正常编号不误伤
-    if bytes.len() >= 4 && bytes.iter().all(|&b| matches!(b, b'0' | b'*' | b'-' | b'?')) {
+    if bytes.len() >= 4
+        && bytes
+            .iter()
+            .all(|&b| matches!(b, b'0' | b'*' | b'-' | b'?'))
+    {
         return None;
     }
     if bytes.len() >= 8 && bytes.iter().all(|&b| b == b'F' || b == b'f') {
@@ -229,12 +233,18 @@ pub fn hotfix_installed_on(s: &str) -> Option<String> {
         .split(|c: char| c == ' ' || c == ',' || c == 'T')
         .next()?
         .trim();
-    let parts: Vec<&str> = date.split(|c: char| c == '/' || c == '-' || c == '.').collect();
+    let parts: Vec<&str> = date
+        .split(|c: char| c == '/' || c == '-' || c == '.')
+        .collect();
     if parts.len() != 3 {
         return None;
     }
     let (year, month, day) = if parts[0].len() == 4 {
-        (parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?)
+        (
+            parts[0].parse().ok()?,
+            parts[1].parse().ok()?,
+            parts[2].parse().ok()?,
+        )
     } else {
         let first: u32 = parts[0].parse().ok()?;
         let second: u32 = parts[1].parse().ok()?;
@@ -246,8 +256,7 @@ pub fn hotfix_installed_on(s: &str) -> Option<String> {
             (year, first, second)
         }
     };
-    (year >= 1980 && valid_date(year, month, day))
-        .then(|| format!("{year:04}-{month:02}-{day:02}"))
+    (year >= 1980 && valid_date(year, month, day)).then(|| format!("{year:04}-{month:02}-{day:02}"))
 }
 
 fn valid_date(year: u32, month: u32, day: u32) -> bool {
@@ -883,7 +892,10 @@ mod tests {
     fn 补丁安装日期兼容各种格式() {
         assert_eq!(hotfix_installed_on("12/3/2026"), Some("2026-12-03".into()));
         assert_eq!(hotfix_installed_on("3/12/2026"), Some("2026-03-12".into()));
-        assert_eq!(hotfix_installed_on("2019/2/14 0:00:00"), Some("2019-02-14".into()));
+        assert_eq!(
+            hotfix_installed_on("2019/2/14 0:00:00"),
+            Some("2019-02-14".into())
+        );
         assert_eq!(hotfix_installed_on("23-10-2013"), Some("2013-10-23".into()));
         assert_eq!(hotfix_installed_on("2026-11-30"), Some("2026-11-30".into()));
         // FILETIME: 2026-01-01T00:00:00Z

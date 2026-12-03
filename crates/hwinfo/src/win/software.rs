@@ -119,7 +119,11 @@ pub fn collect_hotfixes() -> SectionResult<Vec<WindowsHotfix>> {
                 .install_date
                 .as_deref()
                 .and_then(parse::cim_date)
-                .or_else(|| row.installed_on.as_deref().and_then(parse::hotfix_installed_on));
+                .or_else(|| {
+                    row.installed_on
+                        .as_deref()
+                        .and_then(parse::hotfix_installed_on)
+                });
             Some(WindowsHotfix {
                 id: Some(id),
                 description: parse::clean_opt(row.description),

@@ -222,8 +222,6 @@ mod tests {
         );
     }
 
-
-
     #[test]
     fn 电池端功率优先于系统速率() {
         let reading = power_reading(false, true, 12_500, 100, 55, Some(18.75));
@@ -236,7 +234,10 @@ mod tests {
     #[test]
     fn 异常系统速率不当作功率() {
         assert_eq!(power_reading(false, true, 0, 100, 55, None).discharge, None);
-        assert_eq!(power_reading(false, true, 900_000, 100, 55, None).discharge, None);
+        assert_eq!(
+            power_reading(false, true, 900_000, 100, 55, None).discharge,
+            None
+        );
     }
 
     #[test]
