@@ -130,12 +130,7 @@ pub fn collect_hotfixes() -> SectionResult<Vec<WindowsHotfix>> {
         }
     }
     let mut hotfixes = if rows.is_empty() {
-        // WMI 被禁用/查询全失败时,注册表里还留着 KB 安装记录。
-        let from_registry = registry_hotfixes();
-        if from_registry.is_empty() {
-            return Err(last_error);
-        }
-        from_registry
+        registry_hotfixes()
     } else {
         rows.into_iter()
             .filter_map(|row| {
@@ -158,12 +153,25 @@ pub fn collect_hotfixes() -> SectionResult<Vec<WindowsHotfix>> {
             })
             .collect::<Vec<_>>()
     };
+    // WMI 查到了行但一条都解析不出来(全是空 ID),也要走注册表兜底,
+    // 否则界面会显示"没有更新记录"而实际是解析失败。
+    if hotfixes.is_empty() {
+        hotfixes = registry_hotfixes();
+    }
+    if hotfixes.is_empty() {
+        return Err(last_error);
+    }
+    // 先按编号聚拢再去重:同一条补丁在 WMI 里可能重复出现,日期不同。
+    hotfixes.sort_by(|a, b| {
+        a.id.cmp(&b.id)
+            .then_with(|| b.installed_on.cmp(&a.installed_on))
+    });
+    hotfixes.dedup_by(|a, b| a.id == b.id);
     hotfixes.sort_by(|a, b| {
         b.installed_on
             .cmp(&a.installed_on)
             .then_with(|| a.id.cmp(&b.id))
     });
-    hotfixes.dedup_by(|a, b| a.id == b.id);
     Ok(hotfixes)
 }
 

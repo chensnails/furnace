@@ -67,6 +67,16 @@ pub fn sample_temperatures() -> Vec<(String, u8)> {
 }
 
 pub fn collect() -> SectionResult<Vec<Disk>> {
+    match collect_storage() {
+        Ok(disks) if !disks.is_empty() => Ok(disks),
+        Ok(_) => collect_legacy(),
+        // 存储命名空间的 WMI 提供程序在某些精简/损坏的系统上不可用,
+        // 这时退回老接口 Win32_DiskDrive,至少保住型号、容量和接口。
+        Err(storage) => collect_legacy().map_err(|legacy| format!("{storage};{legacy}")),
+    }
+}
+
+fn collect_storage() -> SectionResult<Vec<Disk>> {
     let con = util::wmi("ROOT\\Microsoft\\Windows\\Storage")?;
     let rows: Vec<PhysicalDisk> = util::query(
         &con,
@@ -130,4 +140,64 @@ pub fn collect() -> SectionResult<Vec<Disk>> {
     // 按磁盘编号排,系统盘通常是 0 号
     disks.sort_by_key(|(n, _)| n.unwrap_or(u32::MAX));
     Ok(disks.into_iter().map(|(_, d)| d).collect())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct LegacyDisk {
+    model: Option<String>,
+    size: Option<u64>,
+    interface_type: Option<String>,
+    media_type: Option<String>,
+}
+
+/// 老接口兜底:只保证型号、容量、接口类型,健康与分区留空。
+fn collect_legacy() -> SectionResult<Vec<Disk>> {
+    let con = util::wmi("ROOT\\CIMV2")?;
+    let rows: Vec<LegacyDisk> = util::query(
+        &con,
+        "SELECT Model, Size, InterfaceType, MediaType FROM Win32_DiskDrive",
+    )?;
+    if rows.is_empty() {
+        return Err("没有读到任何硬盘".into());
+    }
+    Ok(rows
+        .into_iter()
+        .map(|r| Disk {
+            model: parse::clean_opt(r.model),
+            size_bytes: r.size.filter(|&s| s > 0),
+            media: legacy_media(r.media_type.as_deref()).map(Into::into),
+            bus: legacy_bus(r.interface_type.as_deref()).map(Into::into),
+            health: None,
+            letters: Vec::new(),
+            partitions: Vec::new(),
+            health_detail: None,
+        })
+        .collect())
+}
+
+fn legacy_media(media_type: Option<&str>) -> Option<&'static str> {
+    let value = media_type?.to_ascii_lowercase();
+    if value.contains("removable") {
+        None
+    } else if value.contains("ssd") || value.contains("solid state") {
+        Some("SSD")
+    } else if value.contains("fixed") || value.contains("hard disk") {
+        Some("HDD")
+    } else {
+        None
+    }
+}
+
+fn legacy_bus(interface_type: Option<&str>) -> Option<&'static str> {
+    Some(match interface_type?.to_ascii_uppercase().as_str() {
+        "SCSI" => "SCSI",
+        "IDE" => "ATA",
+        "USB" => "USB",
+        "1394" => "1394",
+        "SAS" => "SAS",
+        "NVME" => "NVMe",
+        "RAID" => "RAID",
+        _ => return None,
+    })
 }

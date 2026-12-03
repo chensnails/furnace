@@ -22,12 +22,17 @@ struct Bios {
 
 pub fn collect() -> SectionResult<Motherboard> {
     let con = util::wmi("ROOT\\CIMV2")?;
+    // 主板和 BIOS 分开查:其中一个属性缺失不该把另一个也拖成"读取失败"。
     let board: Vec<BaseBoard> =
-        util::query(&con, "SELECT Manufacturer, Product FROM Win32_BaseBoard")?;
+        util::query(&con, "SELECT Manufacturer, Product FROM Win32_BaseBoard").unwrap_or_default();
     let bios: Vec<Bios> = util::query(
         &con,
         "SELECT Manufacturer, SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS",
-    )?;
+    )
+    .unwrap_or_default();
+    if board.is_empty() && bios.is_empty() {
+        return Err("WMI 没有返回主板和 BIOS 信息".into());
+    }
     let board = board.into_iter().next();
     let bios = bios.into_iter().next();
     Ok(Motherboard {

@@ -58,17 +58,22 @@ struct NetworkConfiguration {
 /// 查询失败返回 Err,调用方忽略即可,不影响主路径。
 pub fn collect_wifi_by_mac() -> SectionResult<std::collections::HashMap<String, crate::WifiInfo>> {
     let con = util::wmi("ROOT\\CIMV2")?;
-    // 分级降级:部分系统没有 GUID 属性,拿不到就不补 Wi-Fi。
+    // 只取必需的两列:多选一个这台机器上没有的属性,整段查询就会失败;
+    // `WHERE PhysicalAdapter = TRUE` 在部分系统上不存在,干脆不写条件。
     let rows: Vec<NetworkAdapter> = util::query_first_ok(
         &con,
         &[
-            "SELECT Name, PNPDeviceID, GUID, Index, NetEnabled, NetConnectionStatus, Speed FROM Win32_NetworkAdapter WHERE PhysicalAdapter = TRUE",
-            "SELECT Name, PNPDeviceID, GUID, Index, NetEnabled, NetConnectionStatus, Speed FROM Win32_NetworkAdapter",
+            "SELECT GUID, Index FROM Win32_NetworkAdapter",
+            "SELECT * FROM Win32_NetworkAdapter",
         ],
     )?;
+    // IPAddress 是数组属性,混进 SELECT 容易让反序列化整段失败,这里只要 MAC。
     let configurations: Vec<NetworkConfiguration> = util::query_first_ok(
         &con,
-        &["SELECT Index, MACAddress, IPAddress, IPEnabled FROM Win32_NetworkAdapterConfiguration"],
+        &[
+            "SELECT Index, MACAddress FROM Win32_NetworkAdapterConfiguration",
+            "SELECT * FROM Win32_NetworkAdapterConfiguration",
+        ],
     )
     .unwrap_or_default();
     let wifi = super::wifi::collect().unwrap_or_default();

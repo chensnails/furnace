@@ -21,7 +21,7 @@ mod util;
 mod wifi;
 
 use crate::{CollectError, HardwareInfo};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 pub(crate) use serial::collect as collect_serial_info;
@@ -92,26 +92,50 @@ fn spawn<T: Send + 'static>(f: fn() -> SectionResult<T>) -> Receiver<Sent<T>> {
 }
 
 /// 收一项的结果:采集函数返回错误、线程 panic、超时都只记错误,这一项当作未知。
+///
+/// 先 `try_recv` 再看时间:并发采集时前面的项可能把总超时耗完,但后面的线程其实
+/// 早就跑完、结果就躺在通道里。只看剩余时间会把已经拿到的数据白白丢掉,这正是
+/// “网卡/补丁偶发读取失败”的来源之一。
 fn take<T>(
     section: &str,
     rx: Receiver<Sent<T>>,
     deadline: Instant,
     errors: &mut Vec<CollectError>,
 ) -> Option<T> {
-    let message = match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(Ok(Ok(v))) => return Some(v),
-        Ok(Ok(Err(e))) => e,
-        Ok(Err(panic)) => panic
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| panic.downcast_ref::<String>().cloned())
-            .unwrap_or_else(|| "采集线程崩溃".into()),
-        Err(RecvTimeoutError::Timeout) => "读取超时".into(),
-        Err(RecvTimeoutError::Disconnected) => "采集线程崩溃".into(),
+    let ready = match rx.try_recv() {
+        Ok(value) => Some(value),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => {
+            errors.push(CollectError {
+                section: section.into(),
+                message: "采集线程崩溃".into(),
+            });
+            return None;
+        }
+    };
+    let message = match ready {
+        Some(Ok(Ok(v))) => return Some(v),
+        Some(Ok(Err(e))) => e,
+        Some(Err(panic)) => panic_text(panic),
+        None => match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(Ok(Ok(v))) => return Some(v),
+            Ok(Ok(Err(e))) => e,
+            Ok(Err(panic)) => panic_text(panic),
+            Err(RecvTimeoutError::Timeout) => "读取超时".into(),
+            Err(RecvTimeoutError::Disconnected) => "采集线程崩溃".into(),
+        },
     };
     errors.push(CollectError {
         section: section.into(),
         message,
     });
     None
+}
+
+fn panic_text(panic: Box<dyn std::any::Any + Send>) -> String {
+    panic
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| panic.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "采集线程崩溃".into())
 }

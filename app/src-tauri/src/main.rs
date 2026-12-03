@@ -18,8 +18,65 @@ fn main() {
         furnace_agent::cli::Entry::Exit(code) => std::process::exit(code),
         furnace_agent::cli::Entry::Gui => {}
     }
+    // 关窗口只是收进托盘,程序还在跑;用户再双击一次就会开出第二个实例。
+    // 多开会同时锁住 exe 导致自动更新替换失败,也会重复采集/上传,这里直接拦掉。
+    if already_running() {
+        notify_already_running();
+        return;
+    }
     start_uploader();
     run_gui();
+}
+
+/// 用命名互斥体判断是否已有实例。先用 OpenMutex 探测,没有再创建并一直持有,
+/// 进程退出时由系统回收。不用 GetLastError 判断,避免不同封装层清空 last error 的差异。
+fn already_running() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
+        };
+        use windows::core::HSTRING;
+
+        // Local\ 作用域是当前登录会话,不需要额外权限;Global\ 会要求管理员特权。
+        let name = HSTRING::from("Local\\furnace-clinet-single-instance");
+        let existing = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) };
+        if let Ok(handle) = existing {
+            // 只用来探测,拿到就关掉,真正的持有者是第一个实例。
+            unsafe { CloseHandle(handle) }.ok();
+            return true;
+        }
+        if let Ok(handle) = unsafe { CreateMutexW(None, false, &name) } {
+            // HANDLE 是 Copy,离开作用域不会 CloseHandle,互斥体自然活到进程退出。
+            let _ = handle;
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn notify_already_running() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+        };
+        use windows::core::HSTRING;
+        let text = HSTRING::from("炉大师已经在运行，请在任务栏右下角的系统托盘中打开。");
+        let title = HSTRING::from("炉大师");
+        unsafe {
+            MessageBoxW(
+                None,
+                &text,
+                &title,
+                MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
+            );
+        }
+    }
 }
 
 /// 绿色客户端：打开程序就在后台按配置上传，关闭程序即停止。

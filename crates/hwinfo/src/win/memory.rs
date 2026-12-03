@@ -22,13 +22,16 @@ struct PhysicalMemory {
 }
 
 pub fn collect() -> SectionResult<Memory> {
-    let rows: Vec<PhysicalMemory> = util::wmi("ROOT\\CIMV2").and_then(|con| {
-        util::query(
-            &con,
-            "SELECT DeviceLocator, BankLabel, Capacity, MemoryType, SMBIOSMemoryType, Speed, \
-             ConfiguredClockSpeed, Manufacturer, PartNumber FROM Win32_PhysicalMemory",
-        )
-    })?;
+    // 单条内存属性缺失会让整段查询失败,这时至少还能用系统接口报总容量。
+    let rows: Vec<PhysicalMemory> = util::wmi("ROOT\\CIMV2")
+        .and_then(|con| {
+            util::query(
+                &con,
+                "SELECT DeviceLocator, BankLabel, Capacity, MemoryType, SMBIOSMemoryType, Speed, \
+                 ConfiguredClockSpeed, Manufacturer, PartNumber FROM Win32_PhysicalMemory",
+            )
+        })
+        .unwrap_or_default();
 
     let mut labels = Vec::new();
     let modules: Vec<MemoryModule> = rows
@@ -71,6 +74,9 @@ pub fn collect() -> SectionResult<Memory> {
 
     let kinds: Vec<&str> = modules.iter().filter_map(|m| m.kind.as_deref()).collect();
     let channels = parse::guess_channels(&labels, &kinds);
+    if modules.is_empty() && total_bytes.is_none() {
+        return Err("WMI 和系统接口都读不到内存信息".into());
+    }
     Ok(Memory {
         total_bytes,
         channels,

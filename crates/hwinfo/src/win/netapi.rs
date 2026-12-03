@@ -21,6 +21,7 @@ pub fn collect() -> SectionResult<Vec<NetAdapter>> {
     let mut buffer = vec![0u8; INITIAL_BUFFER as usize];
     let mut size = INITIAL_BUFFER;
     let mut raw = Vec::new();
+    let mut succeeded = false;
     for _ in 0..MAX_RETRIES {
         let status = unsafe {
             GetAdaptersAddresses(
@@ -34,6 +35,7 @@ pub fn collect() -> SectionResult<Vec<NetAdapter>> {
         match WIN32_ERROR(status) {
             ERROR_SUCCESS => {
                 raw = read_adapters(buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>());
+                succeeded = true;
                 break;
             }
             ERROR_BUFFER_OVERFLOW => {
@@ -42,9 +44,22 @@ pub fn collect() -> SectionResult<Vec<NetAdapter>> {
             error => return Err(format!("枚举网络适配器失败:0x{:08X}", error.0)),
         }
     }
+    if !succeeded {
+        return Err("枚举网络适配器失败:缓冲区不足".into());
+    }
+    // 一块网卡都没有说明系统接口没给出真实数据,报错比静默空列表更好排查。
+    if raw.is_empty() {
+        return Err("系统接口没有返回任何物理网卡".into());
+    }
     // Wi-Fi 的 SSID/信道由 WLAN API 采集,键是接口 GUID;WMI 网卡行能把 GUID 对上,
     // 但它可能查询失败,因此只拿它做补充,失败时网卡基础数据照常返回。
-    let wifi_by_mac = super::devices::collect_wifi_by_mac().unwrap_or_default();
+    // 这条路要走 WMI,单独限时,避免 WMI 卡住把整块网卡数据一起拖死。
+    let wifi_by_mac = with_timeout(
+        super::devices::collect_wifi_by_mac,
+        std::time::Duration::from_secs(2),
+    )
+    .and_then(Result::ok)
+    .unwrap_or_default();
     let adapters = raw
         .into_iter()
         .map(|item| NetAdapter {
@@ -60,6 +75,19 @@ pub fn collect() -> SectionResult<Vec<NetAdapter>> {
         })
         .collect();
     Ok(adapters)
+}
+
+/// 在独立线程里跑一段可能卡住的可选采集,超时就当没有。线程不杀,自己跑完即退出。
+fn with_timeout<T, F>(task: F, budget: std::time::Duration) -> Option<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(task());
+    });
+    rx.recv_timeout(budget).ok()
 }
 
 struct RawAdapter {

@@ -4,7 +4,9 @@ use super::{SectionResult, spawn, take, util};
 use crate::{DeviceSerial, SerialInfo, parse};
 use std::time::{Duration, Instant};
 
-const TIMEOUT: Duration = Duration::from_secs(2);
+/// 序列号采集和主采集一样给 5 秒:WMI 首次初始化本身就要 1~2 秒,
+/// 2 秒会让慢机器上的硬盘/内存序列号被误判为超时。
+const TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -33,6 +35,14 @@ struct Bios {
 #[serde(rename_all = "PascalCase")]
 struct PhysicalDisk {
     friendly_name: Option<String>,
+    model: Option<String>,
+    serial_number: Option<String>,
+}
+
+/// 老接口 `Win32_DiskDrive`,存储命名空间不可用时兜底。
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DiskDrive {
     model: Option<String>,
     serial_number: Option<String>,
 }
@@ -107,6 +117,25 @@ fn collect_bios() -> SectionResult<Option<DeviceSerial>> {
 }
 
 fn collect_disks() -> SectionResult<Vec<DeviceSerial>> {
+    if let Ok(rows) = storage_disks()
+        && !rows.is_empty()
+    {
+        return Ok(rows);
+    }
+    // 存储命名空间不可用时退回老接口,序列号一样能取
+    let con = util::wmi("ROOT\\CIMV2")?;
+    let rows: Vec<DiskDrive> =
+        util::query(&con, "SELECT Model, SerialNumber FROM Win32_DiskDrive")?;
+    Ok(rows
+        .into_iter()
+        .map(|row| DeviceSerial {
+            name: parse::clean_opt(row.model),
+            serial: row.serial_number.as_deref().and_then(parse::clean_serial),
+        })
+        .collect())
+}
+
+fn storage_disks() -> SectionResult<Vec<DeviceSerial>> {
     let con = util::wmi("ROOT\\Microsoft\\Windows\\Storage")?;
     let rows: Vec<PhysicalDisk> = util::query(
         &con,
