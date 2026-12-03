@@ -51,15 +51,24 @@ pub fn clean_serial(s: &str) -> Option<String> {
         "serial number"
             | "system serial number"
             | "base board serial number"
+            | "motherboard serial number"
+            | "chassis serial number"
+            | "serialnumber"
             | "not provided"
             | "not present"
+            | "not found"
+            | "unspecified"
+            | "invalid"
+            | "empty"
+            | "tbd"
             | "default"
     ) {
         return None;
     }
     let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
     let bytes = compact.as_bytes();
-    if bytes.len() >= 4 && bytes.iter().all(|&b| b == b'0' || b == b'*') {
+    // 固件里常见的"未烧录"填充值;长度太短的正常编号不误伤
+    if bytes.len() >= 4 && bytes.iter().all(|&b| matches!(b, b'0' | b'*' | b'-' | b'?')) {
         return None;
     }
     if bytes.len() >= 8 && bytes.iter().all(|&b| b == b'F' || b == b'f') {
@@ -190,12 +199,67 @@ pub fn cim_date(s: &str) -> Option<String> {
     if digits.len() != 8 || !digits.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
-    let (y, m, d) = (&digits[0..4], &digits[4..6], &digits[6..8]);
-    let (yn, mn, dn): (u32, u32, u32) = (y.parse().ok()?, m.parse().ok()?, d.parse().ok()?);
-    if yn < 1980 || !(1..=12).contains(&mn) || !(1..=31).contains(&dn) {
+    let (yn, mn, dn): (u32, u32, u32) = (
+        digits[0..4].parse().ok()?,
+        digits[4..6].parse().ok()?,
+        digits[6..8].parse().ok()?,
+    );
+    (yn >= 1980 && valid_date(yn, mn, dn)).then(|| format!("{yn:04}-{mn:02}-{dn:02}"))
+}
+
+/// `Win32_QuickFixEngineering.InstalledOn` 不是 CIM DATETIME,而是区域相关的普通字符串:
+/// 英语系统常见 `M/D/YYYY`,也可能 `DD-MM-YYYY`、`YYYY/M/D` 甚至 16 位十六进制 FILETIME。
+/// 调用方优先用 `InstallDate`(CIM DATETIME),这里负责把 `InstalledOn` 兜底成 `YYYY-MM-DD`。
+pub fn hotfix_installed_on(s: &str) -> Option<String> {
+    let text = s.trim();
+    if text.is_empty() {
         return None;
     }
-    Some(format!("{y}-{m}-{d}"))
+    // FILETIME: 1601-01-01 起算的 100ns 滴答数
+    if text.len() == 16 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let filetime = u64::from_str_radix(text, 16).ok()?;
+        const TICKS_PER_SECOND: u64 = 10_000_000;
+        const UNIX_EPOCH_TICKS: u64 = 11_644_473_600;
+        let seconds = filetime
+            .checked_div(TICKS_PER_SECOND)?
+            .checked_sub(UNIX_EPOCH_TICKS)?;
+        return Some(unix_to_date(seconds));
+    }
+    let date = text
+        .split(|c: char| c == ' ' || c == ',' || c == 'T')
+        .next()?
+        .trim();
+    let parts: Vec<&str> = date.split(|c: char| c == '/' || c == '-' || c == '.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let (year, month, day) = if parts[0].len() == 4 {
+        (parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?)
+    } else {
+        let first: u32 = parts[0].parse().ok()?;
+        let second: u32 = parts[1].parse().ok()?;
+        let year: u32 = parts[2].parse().ok()?;
+        // 首位大于 12 时只可能是日,否则按 Windows 常见的 M/D/YYYY 处理
+        if first > 12 && second <= 12 {
+            (year, second, first)
+        } else {
+            (year, first, second)
+        }
+    };
+    (year >= 1980 && valid_date(year, month, day))
+        .then(|| format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn valid_date(year: u32, month: u32, day: u32) -> bool {
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    day > 0 && day <= days
 }
 
 /// Unix 秒转 UTC 日期 `YYYY-MM-DD`(Howard Hinnant 的 civil_from_days 算法)。
@@ -714,6 +778,13 @@ mod tests {
         assert_eq!(clean_serial("000000000000"), None);
         assert_eq!(clean_serial("FFFFFFFF"), None);
         assert_eq!(clean_serial("Not Specified"), None);
+        assert_eq!(clean_serial("CHASSIS SERIAL NUMBER"), None);
+        assert_eq!(clean_serial("Unspecified"), None);
+        assert_eq!(clean_serial("--------"), None);
+        assert_eq!(clean_serial("????"), None);
+        // 短编号和正常混合字符不被误伤
+        assert_eq!(clean_serial("AB-1"), Some("AB-1".into()));
+        assert_eq!(clean_serial("FFFF"), Some("FFFF".into()));
         // USB 盘序列号末尾可能带不可见控制字符
         assert_eq!(
             clean_serial("0000000005\u{6}\u{18}"),
@@ -803,8 +874,26 @@ mod tests {
             Some("2023-09-15".into())
         );
         assert_eq!(cim_date("20261301000000.000000+000"), None);
+        assert_eq!(cim_date("20260230000000.000000+000"), None);
         assert_eq!(cim_date("garbage"), None);
         assert_eq!(cim_date(""), None);
+    }
+
+    #[test]
+    fn 补丁安装日期兼容各种格式() {
+        assert_eq!(hotfix_installed_on("12/3/2026"), Some("2026-12-03".into()));
+        assert_eq!(hotfix_installed_on("3/12/2026"), Some("2026-03-12".into()));
+        assert_eq!(hotfix_installed_on("2019/2/14 0:00:00"), Some("2019-02-14".into()));
+        assert_eq!(hotfix_installed_on("23-10-2013"), Some("2013-10-23".into()));
+        assert_eq!(hotfix_installed_on("2026-11-30"), Some("2026-11-30".into()));
+        // FILETIME: 2026-01-01T00:00:00Z
+        assert_eq!(
+            hotfix_installed_on("01DC7AB192810000"),
+            Some("2026-01-01".into())
+        );
+        assert_eq!(hotfix_installed_on("02/30/2026"), None);
+        assert_eq!(hotfix_installed_on("not a date"), None);
+        assert_eq!(hotfix_installed_on(""), None);
     }
 
     #[test]

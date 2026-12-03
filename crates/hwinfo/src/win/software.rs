@@ -101,22 +101,29 @@ struct HotfixRow {
     hot_fix_id: Option<String>,
     description: Option<String>,
     installed_on: Option<String>,
+    install_date: Option<String>,
 }
 
 pub fn collect_hotfixes() -> SectionResult<Vec<WindowsHotfix>> {
     let con = util::wmi(r"ROOT\CIMV2")?;
     let rows: Vec<HotfixRow> = util::query(
         &con,
-        "SELECT HotFixID, Description, InstalledOn FROM Win32_QuickFixEngineering",
+        "SELECT HotFixID, Description, InstalledOn, InstallDate FROM Win32_QuickFixEngineering",
     )?;
     let mut hotfixes = rows
         .into_iter()
         .filter_map(|row| {
             let id = row.hot_fix_id.as_deref().and_then(parse::clean)?;
+            // InstallDate 是标准 CIM DATETIME,比区域化的 InstalledOn 可靠;两者都不认识才留空
+            let installed_on = row
+                .install_date
+                .as_deref()
+                .and_then(parse::cim_date)
+                .or_else(|| row.installed_on.as_deref().and_then(parse::hotfix_installed_on));
             Some(WindowsHotfix {
                 id: Some(id),
                 description: parse::clean_opt(row.description),
-                installed_on: row.installed_on.as_deref().and_then(parse::cim_date),
+                installed_on,
             })
         })
         .collect::<Vec<_>>();

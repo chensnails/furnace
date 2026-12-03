@@ -1,7 +1,8 @@
 //! 电池:`Win32_Battery` 判断有没有电池,容量从 `ROOT\WMI` 的
 //! `BatteryStaticData`(设计容量)和 `BatteryFullChargedCapacity`(当前满充)读,单位 mWh。
-//! 充放电状态与功率从 `CallNtPowerInformation(SystemBatteryState)` 读:`Rate` 单位 mW,
-//! 方向由 `Charging` / `Discharging` 判断(Rate 本身是无符号的)。
+//! 充放电状态从 `CallNtPowerInformation(SystemBatteryState)` 读,`Rate`(mW)只作兜底:
+//! 部分机型它长期为 0 或明显偏离实际,优先用 `ROOT\WMI` 的 `BatteryStatus`
+//! 电压(mV)×电流(mA)算出的电池端功率,方向仍由 Charging / Discharging 决定。
 
 use super::{SectionResult, util};
 use crate::{Battery, parse};
@@ -27,6 +28,14 @@ struct StaticData {
 #[serde(rename_all = "PascalCase")]
 struct FullCharged {
     full_charged_capacity: Option<u32>,
+}
+
+/// `ROOT\WMI` 的电池端电压/电流。电流在部分驱动里是有符号的(负=放电),这里只取绝对值。
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct BatteryStatusRow {
+    battery_voltage: Option<u32>,
+    battery_current: Option<i64>,
 }
 
 /// 没电池(台式机)返回 `Ok(None)`。
@@ -98,7 +107,30 @@ pub fn power_state() -> Option<PowerReading> {
         raw.Rate,
         raw.MaxCapacity,
         raw.RemainingCapacity,
+        battery_terminal_power(),
     ))
+}
+
+/// 从电池端电压(mV)×电流(mA)算功率(W),比 `SystemBatteryState.Rate` 可靠。
+/// 读不到、为 0 或明显超出笔记本量程时返回 None,让调用方回退到 Rate。
+fn battery_terminal_power() -> Option<f64> {
+    let con = util::wmi("ROOT\\WMI").ok()?;
+    let rows: Vec<BatteryStatusRow> = util::query(
+        &con,
+        "SELECT BatteryVoltage, BatteryCurrent FROM BatteryStatus",
+    )
+    .ok()?;
+    let first = rows.first()?;
+    terminal_watts(first.battery_voltage, first.battery_current)
+}
+
+fn terminal_watts(voltage: Option<u32>, current: Option<i64>) -> Option<f64> {
+    let voltage = voltage.filter(|&value| value > 0)?;
+    let current = current
+        .filter(|&value| value != 0 && value.abs() < 1_000_000)?
+        .unsigned_abs();
+    let watts = f64::from(voltage) * current as f64 / 1_000_000.0;
+    (watts > 0.0 && watts <= 500.0).then_some(watts)
 }
 
 /// 纯逻辑部分单独拆出来,方便用假数据验证 mW→W 和方向判断。
@@ -108,8 +140,11 @@ fn power_reading(
     rate_mw: u32,
     max_capacity: u32,
     remaining_capacity: u32,
+    terminal_w: Option<f64>,
 ) -> PowerReading {
-    let watts = (rate_mw > 0).then(|| f64::from(rate_mw) / 1000.0);
+    // 终端功率优先;Rate 有可能是 0 或残留值,只在合理区间内才用
+    let rate_w = (rate_mw > 0 && rate_mw <= 500_000).then(|| f64::from(rate_mw) / 1000.0);
+    let watts = terminal_w.or(rate_w);
     let charge_percent = (max_capacity > 0).then(|| {
         (remaining_capacity as f64 / max_capacity as f64 * 100.0).clamp(0.0, 100.0) as f32
     });
@@ -164,7 +199,7 @@ mod tests {
     #[test]
     fn 充电功率按方向归档() {
         assert_eq!(
-            power_reading(true, false, 45_000, 100, 80),
+            power_reading(true, false, 45_000, 100, 80, None),
             PowerReading {
                 state: "charging".into(),
                 charge_percent: Some(80.0),
@@ -177,7 +212,7 @@ mod tests {
     #[test]
     fn 放电功率按方向归档() {
         assert_eq!(
-            power_reading(false, true, 12_500, 100, 55),
+            power_reading(false, true, 12_500, 100, 55, None),
             PowerReading {
                 state: "discharging".into(),
                 charge_percent: Some(55.0),
@@ -187,14 +222,42 @@ mod tests {
         );
     }
 
+
+
+    #[test]
+    fn 电池端功率优先于系统速率() {
+        let reading = power_reading(false, true, 12_500, 100, 55, Some(18.75));
+        assert_eq!(reading.discharge, Some(18.75));
+        assert_eq!(reading.charge, None);
+        let reading = power_reading(true, false, 45_000, 100, 80, Some(62.5));
+        assert_eq!(reading.charge, Some(62.5));
+    }
+
+    #[test]
+    fn 异常系统速率不当作功率() {
+        assert_eq!(power_reading(false, true, 0, 100, 55, None).discharge, None);
+        assert_eq!(power_reading(false, true, 900_000, 100, 55, None).discharge, None);
+    }
+
+    #[test]
+    fn 电压电流算出电池端功率() {
+        // 电流符号在驱动间不统一,只取绝对值;11.4V × 1.8A = 20.52W
+        assert_eq!(terminal_watts(Some(11_400), Some(-1_800)), Some(20.52));
+        assert_eq!(terminal_watts(Some(11_400), Some(1_800)), Some(20.52));
+        assert_eq!(terminal_watts(None, Some(1_800)), None);
+        assert_eq!(terminal_watts(Some(0), Some(1_800)), None);
+        assert_eq!(terminal_watts(Some(11_400), Some(0)), None);
+        assert_eq!(terminal_watts(Some(11_400), Some(i64::MAX)), None);
+    }
+
     #[test]
     fn 未充放电时功率是未知不是零() {
-        let idle = power_reading(false, false, 0, 100, 100);
+        let idle = power_reading(false, false, 0, 100, 100, None);
         assert_eq!(idle.state, "idle");
         assert_eq!(idle.charge, None);
         assert_eq!(idle.discharge, None);
         // 系统偶尔会报一个残留速率,没有方向时不猜
-        let unknown = power_reading(false, false, 3_000, 100, 100);
+        let unknown = power_reading(false, false, 3_000, 100, 100, None);
         assert_eq!(unknown.charge, None);
         assert_eq!(unknown.discharge, None);
     }

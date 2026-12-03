@@ -1,5 +1,5 @@
-//! 处理器:WMI `Win32_Processor` 给型号、核心数、基础频率、插槽;
-//! CPUID 补 Intel 的最大频率和型号兜底;缓存走 `GetLogicalProcessorInformationEx`;
+//! 处理器:WMI `Win32_Processor` 给型号、核心数、标称最大频率、插槽;
+//! CPUID 0x16 补 Intel 的基础频率(AMD 没有可靠的基础频率接口);缓存走 `GetLogicalProcessorInformationEx`;
 //! 指令集用标准库的运行时检测。
 
 use super::{SectionResult, util};
@@ -36,7 +36,6 @@ pub fn collect() -> SectionResult<Cpu> {
     if let Some(first) = wmi_rows.first() {
         cpu.name = parse::clean_opt(first.name.clone());
         cpu.vendor = first.manufacturer.as_deref().and_then(parse::cpu_vendor);
-        cpu.base_mhz = first.max_clock_speed.filter(|&v| v > 0);
         cpu.socket = parse::clean_opt(first.socket_designation.clone());
         // 多路服务器把每颗 CPU 的核心数加起来
         cpu.cores = sum(wmi_rows.iter().map(|r| r.number_of_cores));
@@ -50,10 +49,10 @@ pub fn collect() -> SectionResult<Cpu> {
     if cpu.vendor.is_none() {
         cpu.vendor = id.vendor.as_deref().and_then(parse::cpu_vendor);
     }
-    if let Some((base, max)) = id.freq_mhz {
-        cpu.base_mhz = cpu.base_mhz.or(Some(base));
-        cpu.max_mhz = Some(max);
-    }
+    (cpu.base_mhz, cpu.max_mhz) = assign_frequencies(
+        wmi_rows.first().and_then(|first| first.max_clock_speed),
+        id.freq_mhz,
+    );
     if cpu.threads.is_none() {
         cpu.threads = std::thread::available_parallelism()
             .ok()
@@ -67,6 +66,16 @@ pub fn collect() -> SectionResult<Cpu> {
         return Err("WMI 和 CPUID 都读不到处理器信息".into());
     }
     Ok(cpu)
+}
+
+/// WMI 的 `MaxClockSpeed` 是标称最大频率,不能当基础频率用;
+/// CPUID 0x16 的基础/最大频率只对部分 Intel 有效,所以最大频率以 WMI 为主、CPUID 兜底。
+fn assign_frequencies(wmi_max: Option<u32>, cpuid: Option<(u32, u32)>) -> (Option<u32>, Option<u32>) {
+    let plausible = |value: u32| (1..=10_000).contains(&value);
+    let wmi_max = wmi_max.filter(|&value| plausible(value));
+    let base = cpuid.and_then(|(base, _)| plausible(base).then_some(base));
+    let max = wmi_max.or_else(|| cpuid.and_then(|(_, max)| plausible(max).then_some(max)));
+    (base, max)
 }
 
 /// 把读得到的加起来;一个都读不到为 None
@@ -185,5 +194,29 @@ mod cpuid {
     #[cfg(not(target_arch = "x86_64"))]
     pub fn read() -> Info {
         Info::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 基础频率和最大频率各取各的来源() {
+        // AMD / 老 Intel 只有 WMI 的标称最大频率,基础频率宁可留空也不冒充
+        assert_eq!(assign_frequencies(Some(3600), None), (None, Some(3600)));
+        // Intel:CPUID 0x16 给基础频率,最大频率仍以 WMI 为准
+        assert_eq!(
+            assign_frequencies(Some(3000), Some((2500, 5000))),
+            (Some(2500), Some(3000))
+        );
+        // WMI 读不到时用 CPUID 兜底
+        assert_eq!(
+            assign_frequencies(None, Some((2500, 5000))),
+            (Some(2500), Some(5000))
+        );
+        // 明显异常的值不当作有效频率
+        assert_eq!(assign_frequencies(Some(0), Some((0, 0))), (None, None));
+        assert_eq!(assign_frequencies(Some(99_999), None), (None, None));
     }
 }
