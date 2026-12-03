@@ -1,6 +1,8 @@
-use windows::Win32::Foundation::{ERROR_SUCCESS, HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_SUCCESS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, SetEvent};
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
     Shell_NotifyIconW, ShellExecuteW,
@@ -18,6 +20,8 @@ use windows::core::PCWSTR;
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const MENU_APP: u32 = 1;
 const MENU_EXIT: u32 = 2;
+/// 与界面进程约定的退出事件：托盘置位，界面进程收到后停上报并正常退出。
+const EXIT_EVENT: &str = "Local\\FurnaceAgentExit";
 const ICON_BYTES: &[u8] = include_bytes!("../assets/icon.ico");
 
 pub fn run() -> Result<(), String> {
@@ -202,10 +206,31 @@ fn show_menu(window: HWND) {
     }
 }
 
+/// 托盘“退出”：通知界面进程停上报并正常退出，然后自己收尾（删图标、结束消息循环）。
+/// 不直接 TerminateProcess，让窗口关闭、配置落盘、上传线程都有机会收尾。
 fn exit_app() {
-    // 绿色版没有后台服务：结束界面进程后托盘自身退出即可
-    crate::cli::terminate_gui();
-    std::process::exit(0);
+    signal_exit();
+    // 等界面进程真正退出，最多 3 秒；超时也不强杀，避免丢数据
+    for _ in 0..30 {
+        if !crate::cli::gui_running() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // 结束消息循环：run() 末尾会 NIM_DELETE 删掉托盘图标
+    unsafe { PostQuitMessage(0) };
+}
+
+fn signal_exit() {
+    let name = wide(EXIT_EVENT);
+    let Ok(event) = (unsafe { OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(name.as_ptr())) })
+    else {
+        return;
+    };
+    unsafe {
+        let _ = SetEvent(event);
+        let _ = CloseHandle(event);
+    }
 }
 
 fn open_app() {

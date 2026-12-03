@@ -1,33 +1,57 @@
 // 发布版不弹控制台窗口
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod autostart;
 mod commands;
+mod elevate;
 mod history;
 mod update;
 mod upload;
 mod webview2;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// 托盘「退出」用的命名事件：托盘进程置位，界面进程收到后正常退出。
+const EXIT_EVENT: &str = "Local\\FurnaceAgentExit";
+
 fn main() {
-    // 开机自启的提权子进程：改完计划任务就退出，不走界面
-    if let Some(code) = autostart::handle_elevated_arg() {
-        std::process::exit(code);
-    }
+    elevate::log(&format!(
+        "启动 args={:?} 管理员={}",
+        std::env::args().skip(1).collect::<Vec<_>>(),
+        elevate::is_elevated()
+    ));
     match furnace_agent::cli::dispatch() {
-        furnace_agent::cli::Entry::Exit(0) => return,
-        furnace_agent::cli::Entry::Exit(code) => std::process::exit(code),
+        furnace_agent::cli::Entry::Exit(0) => {
+            elevate::log("dispatch 返回 0，当前进程不进入界面");
+            return;
+        }
+        furnace_agent::cli::Entry::Exit(code) => {
+            elevate::log(&format!("dispatch 返回 {code}，退出"));
+            std::process::exit(code);
+        }
         furnace_agent::cli::Entry::Gui => {}
     }
+    // 先按需提权，再抢单实例：提权会重新拉起一个进程，
+    // 如果这时已经持有互斥体，新进程会误判“已在运行”而直接退出。
+    if elevate::needed() {
+        match elevate::relaunch() {
+            // 管理员进程已经起来了，这一份立刻让位
+            elevate::Elevation::Started => return,
+            // 用户拒绝授权或提权被拦截：按普通权限继续，功能降级
+            elevate::Elevation::Cancelled => {}
+            elevate::Elevation::Failed(reason) => {
+                elevate::log(&format!("提权未成功，按普通权限继续：{reason}"));
+            }
+        }
+    }
     // 关窗口只是收进托盘,程序还在跑;用户再双击一次就会开出第二个实例。
-    // 多开会同时锁住 exe 导致自动更新替换失败,也会重复采集/上传,这里直接拦掉。
+    // 多开会重复采集/上传,还会互相锁住 exe,这里直接拦掉。
     if already_running() {
         notify_already_running();
         return;
     }
-    start_uploader();
-    // 自启统一走计划任务：清掉历史遗留的注册表自启项，任务指向的旧 exe 已被删时自动改指当前程序
-    autostart::normalize_at_startup();
-    run_gui();
+    let stop = start_uploader();
+    run_gui(stop);
 }
 
 /// 用命名互斥体判断是否已有实例。先用 OpenMutex 探测,没有再创建并一直持有,
@@ -35,6 +59,7 @@ fn main() {
 fn already_running() -> bool {
     #[cfg(windows)]
     {
+        use std::time::Duration;
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Threading::{
             CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
@@ -43,11 +68,22 @@ fn already_running() -> bool {
 
         // Local\ 作用域是当前登录会话,不需要额外权限;Global\ 会要求管理员特权。
         let name = HSTRING::from("Local\\furnace-clinet-single-instance");
-        let existing = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) };
-        if let Ok(handle) = existing {
-            // 只用来探测,拿到就关掉,真正的持有者是第一个实例。
-            unsafe { CloseHandle(handle) }.ok();
-            return true;
+        // 提权后的新进程可能比旧进程退出得更早，多等几次避免把自己判成重复实例
+        let attempts =
+            if std::env::args().any(|arg| arg.eq_ignore_ascii_case(elevate::ELEVATED_FLAG)) {
+                5
+            } else {
+                1
+            };
+        for attempt in 0..attempts {
+            if let Ok(handle) = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) } {
+                // 只用来探测,拿到就关掉,真正的持有者是第一个实例。
+                unsafe { CloseHandle(handle) }.ok();
+                return true;
+            }
+            if attempt + 1 < attempts {
+                std::thread::sleep(Duration::from_millis(150));
+            }
         }
         if let Ok(handle) = unsafe { CreateMutexW(None, false, &name) } {
             // HANDLE 是 Copy,离开作用域不会 CloseHandle,互斥体自然活到进程退出。
@@ -81,11 +117,14 @@ fn notify_already_running() {
     }
 }
 
-/// 绿色客户端：打开程序就在后台按配置上传，关闭程序即停止。
-fn start_uploader() {
+/// 绿色客户端:打开程序就在后台按配置上传,关闭程序即停止。
+/// 返回的停止标志供托盘“退出”时优雅收尾。
+fn start_uploader() -> Arc<AtomicBool> {
+    let stop = Arc::new(AtomicBool::new(false));
     let Ok(settings) = furnace_agent::config::load_settings() else {
-        return;
+        return stop;
     };
+    let flag = Arc::clone(&stop);
     std::thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -93,11 +132,9 @@ fn start_uploader() {
         else {
             return;
         };
-        runtime.block_on(furnace_agent::runtime::run_agent(
-            settings,
-            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        ));
+        runtime.block_on(furnace_agent::runtime::run_agent(settings, flag));
     });
+    stop
 }
 
 /// 收进托盘：先走 Tauri 的 hide 同步内部状态，再补一次原生隐藏。
@@ -114,10 +151,43 @@ fn hide_to_tray(window: &tauri::Window) {
     }
 }
 
-fn run_gui() {
+/// 等托盘“退出”的信号：收到后先停上报，再让 Tauri 走正常退出流程。
+#[cfg(windows)]
+fn spawn_exit_watcher(app: tauri::AppHandle, stop: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+        use windows::core::PCWSTR;
+
+        let name: Vec<u16> = EXIT_EVENT
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let Ok(event) = (unsafe { CreateEventW(None, true, false, PCWSTR(name.as_ptr())) }) else {
+            return;
+        };
+        unsafe { WaitForSingleObject(event, INFINITE) };
+        unsafe {
+            let _ = CloseHandle(event);
+        }
+        stop.store(true, Ordering::Relaxed);
+        // 给上报线程一点收尾时间，再退出
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        app.exit(0);
+    });
+}
+
+#[cfg(not(windows))]
+fn spawn_exit_watcher(_app: tauri::AppHandle, _stop: Arc<AtomicBool>) {}
+
+fn run_gui(stop: Arc<AtomicBool>) {
     let result = tauri::Builder::default()
         .manage(commands::BenchState::default())
-        // 最小化或点关闭都收进托盘；从托盘菜单退出即结束程序
+        .setup(move |app| {
+            spawn_exit_watcher(app.handle().clone(), Arc::clone(&stop));
+            Ok(())
+        })
+        // 最小化或点关闭都收进托盘；只有托盘菜单的“退出”才结束程序
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
@@ -154,10 +224,7 @@ fn run_gui() {
             commands::open_driver_page,
             commands::open_data_dir,
             update::check_update,
-            update::download_update,
-            update::install_update,
-            autostart::autostart_status,
-            autostart::set_autostart,
+            update::open_release_page,
         ])
         .run(tauri::generate_context!());
     // 没有控制台,出错不能无声闪退:弹窗说明。缺 WebView2 是最常见的原因,单独提示去装

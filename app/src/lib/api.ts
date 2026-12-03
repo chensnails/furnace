@@ -345,11 +345,13 @@ export interface AppInfo {
   repository: string;
   /** 历史记录存放目录 */
   data_dir: string | null;
+  /** 当前进程是否以管理员权限运行 */
+  elevated: boolean;
   /** 同步配置与运行状态 */
   agent: AgentStatus;
 }
 
-// ---------------------------------------------------------------- 一键更新
+// ---------------------------------------------------------------- 更新检查
 
 export interface UpdateInfo {
   current_version: string;
@@ -359,29 +361,6 @@ export interface UpdateInfo {
   notes: string | null;
   asset_name: string | null;
   asset_size: number | null;
-}
-
-export interface DownloadedUpdate {
-  version: string;
-  path: string;
-  size: number;
-}
-
-// ---------------------------------------------------------------- 开机自启
-
-export interface AutostartStatus {
-  /** 计划任务存在且已启用 */
-  enabled: boolean;
-  /** 任务是否以最高权限运行 */
-  admin: boolean;
-  /** 当前进程是否已经提权 */
-  elevated: boolean;
-  /** 任务指向的程序路径 */
-  path: string | null;
-  /** 任务路径是否指向当前 exe */
-  path_matches: boolean;
-  /** 查询失败原因（任务不存在不算错误） */
-  error: string | null;
 }
 
 // ---------------------------------------------------------------- 命令
@@ -424,16 +403,10 @@ export const api = {
   openRepository: () => invoke<void>("open_repository"),
   /** 在资源管理器里打开历史记录目录 */
   openDataDir: () => invoke<void>("open_data_dir"),
-  /** 从 GitHub Releases 检查桌面端更新 */
+  /** 从 GitHub Releases 检查桌面端更新（只查询版本，不下载） */
   checkUpdate: () => invoke<UpdateInfo>("check_update"),
-  /** 下载并校验最新正式版安装包 */
-  downloadUpdate: () => invoke<DownloadedUpdate>("download_update"),
-  /** 替换当前程序并重启；固化测试包会拒绝 */
-  installUpdate: (path: string) => invoke<void>("install_update", { path }),
-  /** 查询开机自启任务状态 */
-  autostartStatus: () => invoke<AutostartStatus>("autostart_status"),
-  /** 开启/关闭开机自启（首次需要 Windows UAC 授权一次） */
-  setAutostart: (enabled: boolean) => invoke<AutostartStatus>("set_autostart", { enabled }),
+  /** 在浏览器打开发布页，由用户下载后手工覆盖 */
+  openReleasePage: () => invoke<void>("open_release_page"),
 };
 
 export function onBenchProgress(cb: (p: Progress) => void): Promise<UnlistenFn> {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { AppInfo, AutostartStatus, UpdateInfo } from "../lib/api";
+import type { AppInfo, UpdateInfo } from "../lib/api";
 import { api } from "../lib/api";
 import { errText } from "../lib/format";
 import { FlameMark, IconCheck, IconFolder, IconLink } from "../components/Icons";
@@ -7,18 +7,16 @@ import { useToast } from "../components/Toast";
 
 const PRINCIPLES: [string, string][] = [
   ["本机优先", "不连接官方云服务，数据仅保存在本机或你指定的服务器"],
-  ["绿色即用", "单文件运行，不安装服务、不写驱动；管理员权限仅开机自启可选"],
-  ["即开即用", "打开程序即完成本机信息采集，关闭或从托盘退出后即停止"],
-  ["本机清单", "IP、MAC、程序与补丁均采集自本机，可在详情页查看"],
+  ["绿色即用", "单文件运行，不安装服务、不写驱动、不建开机自启项"],
+  ["即开即用", "打开程序即完成本机信息采集，从托盘退出后即停止"],
+  ["按需提权", "启动时请求管理员权限；拒绝后仍以普通权限运行，仅少数指标缺失"],
 ];
 
 export default function AboutPage() {
   const toast = useToast();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  const [updating, setUpdating] = useState(false);
-  const [autostart, setAutostart] = useState<AutostartStatus | null>(null);
-  const [autostartBusy, setAutostartBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -26,55 +24,32 @@ export default function AboutPage() {
       .appInfo()
       .then((i) => alive && setInfo(i))
       .catch((e) => alive && toast({ text: `读取版本信息失败:${errText(e)}`, tone: "error" }));
-    api
-      .autostartStatus()
-      .then((s) => alive && setAutostart(s))
-      .catch(() => {});
     return () => {
       alive = false;
     };
   }, [toast]);
 
-  async function toggleAutostart() {
-    setAutostartBusy(true);
-    try {
-      const next = await api.setAutostart(!autostart?.enabled);
-      setAutostart(next);
-      toast({
-        text: next.enabled
-          ? "已开启开机自启：登录后自动以管理员权限运行，不再弹窗"
-          : "已关闭开机自启",
-      });
-    } catch (e) {
-      toast({ text: `设置开机自启失败:${errText(e)}`, tone: "error" });
-    } finally {
-      setAutostartBusy(false);
-    }
-  }
-
   async function checkForUpdate() {
-    setUpdating(true);
+    setChecking(true);
     try {
       const result = await api.checkUpdate();
       setUpdate(result);
+      if (!result.update_available) {
+        toast({ text: "已是最新版本" });
+      }
     } catch (e) {
       toast({ text: `检查更新失败:${errText(e)}`, tone: "error" });
     } finally {
-      setUpdating(false);
+      setChecking(false);
     }
   }
 
-  async function installUpdate() {
-    if (!update?.update_available) return;
-    setUpdating(true);
+  async function openRelease() {
     try {
-      const downloaded = await api.downloadUpdate();
-      await api.installUpdate(downloaded.path);
-      toast({ text: "安装包已就绪，程序正在退出并完成替换" });
+      await api.openReleasePage();
+      toast({ text: "已打开下载页；下载后退出程序，用新 exe 覆盖原文件即可" });
     } catch (e) {
-      toast({ text: `更新失败:${errText(e)}`, tone: "error" });
-    } finally {
-      setUpdating(false);
+      toast({ text: `打开下载页失败:${errText(e)}`, tone: "error" });
     }
   }
 
@@ -88,6 +63,7 @@ export default function AboutPage() {
       </div>
       <h1 className="mt-4 text-[26px] font-bold tracking-[0.12em]">炉大师</h1>
       <div className="num mt-1 text-[13px] text-hint">版本 {info?.version ?? "…"}</div>
+
       <div className="mt-5 w-full rounded-md border border-ash-800 bg-ash-900 px-4 py-3 text-left">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
@@ -100,57 +76,43 @@ export default function AboutPage() {
           </div>
           {update?.update_available ? (
             <button
-              disabled={updating}
-              onClick={installUpdate}
-              className="shrink-0 rounded border border-ember/60 px-3 py-1.5 text-[13px] text-ember transition-colors hover:bg-ember/10 disabled:cursor-not-allowed disabled:text-hint"
+              onClick={openRelease}
+              className="shrink-0 rounded border border-ember/60 px-3 py-1.5 text-[13px] text-ember transition-colors hover:bg-ember/10"
             >
-              {updating ? "更新中…" : "一键更新"}
+              打开发布页
             </button>
           ) : (
             <button
-              disabled={updating}
+              disabled={checking}
               onClick={checkForUpdate}
               className="shrink-0 rounded border border-ash-700 px-3 py-1.5 text-[13px] text-ash-400 transition-colors hover:border-ember hover:text-ember disabled:cursor-not-allowed disabled:text-hint"
             >
-              {updating ? "检查中…" : "检查更新"}
+              {checking ? "检查中…" : "检查更新"}
             </button>
           )}
         </div>
-        {update && (
-          <p className="mt-2 line-clamp-2 text-xs text-hint">
-            {update.update_available
-              ? `发现新版本 ${update.asset_name ?? ""}，下载后将自动替换并重启。`
-              : "已是最新版本。"}
-          </p>
-        )}
+        <p className="mt-2 text-xs leading-relaxed text-hint">
+          {update?.update_available
+            ? `发现新版本 ${update.asset_name ?? ""}。下载后先在托盘退出本程序，用新 exe 覆盖原文件，再重新打开即可；配置与历史记录不受影响。`
+            : "只检查版本，不自动下载或替换；更新由你手工退出程序后覆盖完成。"}
+        </p>
       </div>
 
       <div className="mt-3 w-full rounded-md border border-ash-800 bg-ash-900 px-4 py-3 text-left">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            <div className="font-semibold">开机自启动</div>
+            <div className="font-semibold">运行权限</div>
             <div className="mt-0.5 text-[13px] text-ash-400">
-              登录后自动以管理员权限运行，便于读取 SATA 硬盘健康数据
+              {info?.elevated
+                ? "管理员权限：可读取 SATA 硬盘 SMART 等受限项"
+                : "普通权限：SATA 健康等少数指标读不到，其余功能正常"}
             </div>
           </div>
-          <button
-            disabled={autostartBusy}
-            onClick={toggleAutostart}
-            className={`shrink-0 rounded border px-3 py-1.5 text-[13px] transition-colors disabled:cursor-not-allowed disabled:text-hint ${
-              autostart?.enabled
-                ? "border-ash-700 text-ash-400 hover:border-ember hover:text-ember"
-                : "border-ember/60 text-ember hover:bg-ember/10"
-            }`}
-          >
-            {autostartBusy ? "处理中…" : autostart?.enabled ? "关闭自启" : "开启自启"}
-          </button>
         </div>
         <p className="mt-2 text-xs leading-relaxed text-hint">
-          {autostart?.enabled
-            ? `已启用${autostart.admin ? "（最高权限）" : ""}；首次开启需在 Windows 弹窗中确认一次，之后自动启动不再弹窗。`
-            : "开启时会请求一次 Windows 管理员授权（用于创建计划任务），不是每次启动都弹窗。"}
-          {autostart?.error && ` 查询异常：${autostart.error}`}
-          {autostart?.enabled && !autostart.path_matches && " 当前程序路径已变化，建议关闭后重新开启。"}
+          {info?.elevated
+            ? "启动时会请求一次管理员授权；在系统弹窗点“否”也不会影响使用，程序会以普通权限继续运行。"
+            : "本次未获得管理员授权。需要读取 SATA 健康数据时，重启程序并在系统弹窗中点“是”。"}
         </p>
       </div>
 

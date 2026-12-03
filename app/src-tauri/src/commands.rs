@@ -341,6 +341,8 @@ pub struct AppInfo {
     pub repository: String,
     /// 历史记录存放目录
     pub data_dir: Option<String>,
+    /// 当前进程是否以管理员权限运行
+    pub elevated: bool,
     pub agent: AgentStatus,
 }
 
@@ -349,6 +351,7 @@ pub fn app_info(app: AppHandle) -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         repository: env!("CARGO_PKG_REPOSITORY").into(),
+        elevated: crate::elevate::is_elevated(),
         data_dir: history::dir_path(&app).map(|p| p.to_string_lossy().into_owned()),
         agent: agent_status(),
     }

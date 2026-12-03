@@ -28,7 +28,8 @@ pub fn dispatch() -> Entry {
             print_help();
             Entry::Exit(0)
         }
-        None => {
+        None | Some("--elevated") => {
+            // --elevated 是提升权限后重新拉起的自己，同样进界面
             // 已有窗口（包括收进托盘的）时直接还原并退出，避免重复实例
             if focus_existing_window() {
                 return Entry::Exit(0);
@@ -49,9 +50,10 @@ fn print_help() {
          用法：\n\
          \x20 furnace-clinet            打开界面并在后台按配置上传（即开即用，无需安装）\n\
          \x20 furnace-clinet --tray     仅启动通知区域图标\n\
+         \x20 furnace-clinet --elevated 以管理员权限运行时由提权流程自动追加\n\
          \x20 furnace-clinet version\n\
-         关闭窗口只会收进托盘；从托盘退出会结束程序。不安装服务、默认不需要管理员权限。
-         可选开机自启（管理员权限）请在界面“关于”页开启，仅需授权一次。",
+         关闭窗口只会收进托盘；从托盘菜单“退出”才会结束程序并停止上报。\n\
+         绿色单文件，不需要安装、不写服务、不建开机自启项。",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -135,30 +137,13 @@ pub fn focus_existing_window() -> bool {
     false
 }
 
-/// 托盘“退出”：直接结束界面进程（没有服务需要停止）。
+/// 界面进程是否还在运行（托盘“退出”时用来等它收尾）。
 #[cfg(windows)]
-pub fn terminate_gui() {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-
-    let Some(window) = find_main_window() else {
-        return;
-    };
-    let mut process_id = 0u32;
-    unsafe {
-        GetWindowThreadProcessId(window, Some(&mut process_id));
-    }
-    if process_id == 0 || process_id == std::process::id() {
-        return;
-    }
-    if let Ok(process) = unsafe { OpenProcess(PROCESS_TERMINATE, false, process_id) } {
-        unsafe {
-            let _ = TerminateProcess(process, 0);
-            let _ = CloseHandle(process);
-        }
-    }
+pub fn gui_running() -> bool {
+    find_main_window().is_some()
 }
 
 #[cfg(not(windows))]
-pub fn terminate_gui() {}
+pub fn gui_running() -> bool {
+    false
+}
