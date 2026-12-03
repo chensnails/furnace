@@ -155,6 +155,17 @@ input:focus { border-color: var(--ember); box-shadow: 0 0 0 3px rgba(255,122,47,
 .search-box input { min-height: 38px; padding: 8px 11px 8px 0; border: 0; border-radius: 0; background: transparent; font-size: 12px; box-shadow: none; }
 .search-box input:focus { box-shadow: none; }
 .search-box input:focus-visible { outline: 0; }
+.device-filters { display: grid; gap: 6px; margin: 0 4px 8px; }
+.filter-row { display: flex; align-items: center; gap: 6px; }
+.mini-field { display: flex; flex: 1 1 0; min-width: 0; align-items: center; gap: 5px; height: 32px; padding: 0 7px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--inset); transition: border-color .16s ease; }
+.mini-field:focus-within { border-color: var(--ember); }
+.mini-field.grow { flex: 2 1 0; }
+.mini-field > span { flex: none; color: var(--muted); font-size: 10.5px; white-space: nowrap; }
+.mini-field select { flex: 1 1 auto; width: 0; min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 11.5px; cursor: pointer; }
+.mini-field select:focus { outline: 0; }
+.mini-field select option { background: var(--surface-2); color: var(--ink); }
+.sort-row .icon-button { width: 30px; height: 32px; font-size: 15px; }
+.sort-row .ghost.compact { flex: none; min-height: 32px; padding: 0 9px; font-size: 11px; }
 #list-message { padding: 0 6px; min-height: 18px; margin: 0 0 8px; font-size: 11.5px; }
 .device-list { position: relative; display: block; max-height: calc(100vh - 252px); padding-right: 3px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #55453c transparent; }
 .device-virtual-spacer { width: 1px; pointer-events: none; }

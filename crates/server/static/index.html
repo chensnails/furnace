@@ -63,6 +63,41 @@
             <button id="refresh-button" class="icon-button refresh" type="button" title="刷新设备列表" aria-label="刷新设备列表">↻ 刷新</button>
           </div>
           <label class="search-box" for="device-search"><span aria-hidden="true">⌕</span><input id="device-search" type="search" placeholder="搜索备注、主机名、IP、MAC、整机…" autocomplete="off"></label>
+          <div class="device-filters" aria-label="设备筛选与排序">
+            <div class="filter-row">
+              <label class="mini-field" for="device-status-filter"><span>状态</span>
+                <select id="device-status-filter">
+                  <option value="all">全部</option>
+                  <option value="online">在线</option>
+                  <option value="offline">离线</option>
+                </select>
+              </label>
+              <label class="mini-field" for="device-os-filter"><span>系统</span>
+                <select id="device-os-filter"><option value="all">全部</option></select>
+              </label>
+              <label class="mini-field" for="device-change-filter"><span>变更</span>
+                <select id="device-change-filter">
+                  <option value="all">全部</option>
+                  <option value="changed">有更换</option>
+                  <option value="unchanged">无更换</option>
+                </select>
+              </label>
+            </div>
+            <div class="filter-row sort-row">
+              <label class="mini-field grow" for="device-sort"><span>排序</span>
+                <select id="device-sort">
+                  <option value="recent">最近上报</option>
+                  <option value="name">名称</option>
+                  <option value="online">在线优先</option>
+                  <option value="snapshots">版本数</option>
+                  <option value="cpu">CPU 使用率</option>
+                  <option value="memory">内存使用率</option>
+                </select>
+              </label>
+              <button id="device-sort-dir" class="icon-button sort-dir" type="button" title="切换升序/降序" aria-label="当前降序，点击切换升序">↓</button>
+              <button id="device-filter-reset" class="ghost compact" type="button" title="清除筛选并恢复默认排序">重置</button>
+            </div>
+          </div>
           <p id="list-message" class="muted small" role="status">加载中</p>
           <div id="device-list" class="device-list"></div>
         </aside>

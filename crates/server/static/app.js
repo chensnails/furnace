@@ -2,6 +2,8 @@
 
 (() => {
   const SESSION_KEY = "furnace-server.credentials";
+  const DEVICE_VIEW_KEY = "furnace-server.device-view";
+  const DEVICE_VIEW_DEFAULTS = { status: "all", os: "all", change: "all", sort: "recent", dir: "desc" };
   const ONLINE_WINDOW_MS = 120000;
   // Device list virtualization. Keep in sync with --device-row in styles.css.
   const DEVICE_ROW = 138;
@@ -16,6 +18,12 @@
   const loginError = byId("login-error");
   const deviceList = byId("device-list");
   const deviceSearch = byId("device-search");
+  const statusFilter = byId("device-status-filter");
+  const osFilter = byId("device-os-filter");
+  const changeFilter = byId("device-change-filter");
+  const sortSelect = byId("device-sort");
+  const sortDirButton = byId("device-sort-dir");
+  const filterResetButton = byId("device-filter-reset");
   const listMessage = byId("list-message");
   const emptyState = byId("empty-state");
   const deviceDetail = byId("device-detail");
@@ -40,6 +48,7 @@
   const updateStatus = byId("update-status");
 
   let credentials = readCredentials();
+  let deviceView = readDeviceView();
   let clients = [];
   let currentClientId = null;
   let currentClient = null;
@@ -69,6 +78,39 @@
       if (value) sessionStorage.setItem(SESSION_KEY, value);
       else sessionStorage.removeItem(SESSION_KEY);
     } catch { /* The in-memory credentials still work for this page. */ }
+  }
+
+  function readDeviceView() {
+    const view = { ...DEVICE_VIEW_DEFAULTS };
+    try {
+      const saved = JSON.parse(localStorage.getItem(DEVICE_VIEW_KEY) || "{}");
+      const allowed = {
+        status: ["all", "online", "offline"],
+        os: ["all", "Windows", "Linux", "macOS", "Android", "其他"],
+        change: ["all", "changed", "unchanged"],
+        sort: ["recent", "name", "online", "snapshots", "cpu", "memory"],
+        dir: ["asc", "desc"],
+      };
+      for (const [key, values] of Object.entries(allowed)) {
+        if (values.includes(saved[key])) view[key] = saved[key];
+      }
+    } catch { /* 本地偏好损坏时回退到默认值 */ }
+    return view;
+  }
+
+  function saveDeviceView() {
+    try { localStorage.setItem(DEVICE_VIEW_KEY, JSON.stringify(deviceView)); } catch { /* 隐私模式下忽略 */ }
+  }
+
+  function syncDeviceControls() {
+    statusFilter.value = deviceView.status;
+    osFilter.value = deviceView.os;
+    changeFilter.value = deviceView.change;
+    sortSelect.value = deviceView.sort;
+    const asc = deviceView.dir === "asc";
+    sortDirButton.textContent = asc ? "↑" : "↓";
+    sortDirButton.title = asc ? "当前升序，点击切换降序" : "当前降序，点击切换升序";
+    sortDirButton.setAttribute("aria-label", sortDirButton.title);
   }
 
   function encodeCredentials(username, password) {
@@ -279,7 +321,81 @@
     }
   }
 
+  function osGroup(name) {
+    const value = String(name || "").toLocaleLowerCase();
+    if (!value) return "其他";
+    if (value.includes("windows")) return "Windows";
+    if (value.includes("android")) return "Android";
+    if (value.includes("mac os") || value.includes("macos") || value.includes("darwin")) return "macOS";
+    if (value.includes("linux")) return "Linux";
+    return "其他";
+  }
+
+  function syncOsOptions() {
+    const present = [...new Set(clients.map((client) => osGroup(client.os_name)))];
+    const groups = ["Windows", "Linux", "macOS", "Android", "其他"].filter((group) => present.includes(group));
+    const current = [...osFilter.options].map((option) => option.value).filter((value) => value !== "all");
+    if (groups.length === current.length && groups.every((group, index) => group === current[index])) return;
+    const allOption = element("option", "", "全部");
+    allOption.value = "all";
+    osFilter.replaceChildren(allOption);
+    for (const group of groups) {
+      const option = element("option", "", group);
+      option.value = group;
+      osFilter.append(option);
+    }
+    if (deviceView.os !== "all" && !groups.includes(deviceView.os)) {
+      deviceView.os = "all";
+      saveDeviceView();
+    }
+    osFilter.value = deviceView.os;
+  }
+
+  function displayName(client) {
+    return client.note || client.hostname || "未知主机";
+  }
+
+  function timeValue(stamp) {
+    const time = new Date(stamp).getTime();
+    return Number.isNaN(time) ? 0 : time;
+  }
+
+  function compareClients(a, b) {
+    const factor = deviceView.dir === "asc" ? 1 : -1;
+    let diff = 0;
+    switch (deviceView.sort) {
+      case "name":
+        diff = displayName(a).localeCompare(displayName(b), "zh-CN", { numeric: true, sensitivity: "base" });
+        break;
+      case "online":
+        diff = Number(isOnline(a)) - Number(isOnline(b));
+        if (diff === 0) diff = timeValue(a.last_seen) - timeValue(b.last_seen);
+        break;
+      case "snapshots":
+        diff = (Number(a.snapshot_count) || 0) - (Number(b.snapshot_count) || 0);
+        break;
+      case "cpu":
+      case "memory": {
+        const metricKey = deviceView.sort === "cpu" ? "cpu_percent" : "memory_percent";
+        // Number(null) === 0，必须先看原始值，否则未上报遥测会被当成 0%
+        const firstValue = a[metricKey];
+        const secondValue = b[metricKey];
+        const firstValid = firstValue !== null && firstValue !== undefined && firstValue !== "" && Number.isFinite(Number(firstValue)) && Number(firstValue) >= 0;
+        const secondValid = secondValue !== null && secondValue !== undefined && secondValue !== "" && Number.isFinite(Number(secondValue)) && Number(secondValue) >= 0;
+        // 未上报遥测的设备始终排在末尾，不随升降序翻转
+        if (firstValid !== secondValid) return firstValid ? -1 : 1;
+        diff = firstValid ? Number(firstValue) - Number(secondValue) : 0;
+        break;
+      }
+      default:
+        diff = timeValue(a.last_seen) - timeValue(b.last_seen);
+    }
+    if (diff !== 0) return diff * factor;
+    return String(a.client_id).localeCompare(String(b.client_id), "zh-CN");
+  }
+
   function renderClients({ resetScroll = false } = {}) {
+    syncOsOptions();
     const query = deviceSearch.value.trim().toLocaleLowerCase();
     const compactQuery = query.replace(/[\s:-]/g, "");
     const filtered = clients.filter((client) => {
@@ -295,10 +411,19 @@
       ]
         .filter(Boolean)
         .map((field) => String(field).toLocaleLowerCase());
-      if (fields.join(" ").includes(query)) return true;
-      // MAC 常见 AA:BB:CC 与 aa-bb-cc 两种写法，去掉分隔符再比一次
-      return compactQuery !== "" && fields.join("").replace(/[\s:-]/g, "").includes(compactQuery);
+      const matchesSearch = fields.join(" ").includes(query)
+        // MAC 常见 AA:BB:CC 与 aa-bb-cc 两种写法，去掉分隔符再比一次
+        || (compactQuery !== "" && fields.join("").replace(/[\s:-]/g, "").includes(compactQuery));
+      if (!matchesSearch) return false;
+      if (deviceView.status === "online" && !isOnline(client)) return false;
+      if (deviceView.status === "offline" && isOnline(client)) return false;
+      if (deviceView.os !== "all" && osGroup(client.os_name) !== deviceView.os) return false;
+      const changes = Number(client.part_change_versions) || 0;
+      if (deviceView.change === "changed" && changes <= 0) return false;
+      if (deviceView.change === "unchanged" && changes > 0) return false;
+      return true;
     });
+    filtered.sort(compareClients);
     const onlineCount = clients.filter(isOnline).length;
     byId("device-count").textContent = String(clients.length);
     byId("online-count").textContent = String(onlineCount);
@@ -306,8 +431,9 @@
     byId("overview-copy").textContent = clients.length
       ? `共 ${clients.length} 台设备 · 数据仅存储于内网收集端`
       : "尚无设备上报，请在客户端配置收集端地址与令牌。";
-    listMessage.textContent = query
-      ? `找到 ${filtered.length} 台设备`
+    const filteredActive = Boolean(query) || deviceView.status !== "all" || deviceView.os !== "all" || deviceView.change !== "all";
+    listMessage.textContent = filteredActive
+      ? `找到 ${filtered.length} / ${clients.length} 台设备`
       : `${clients.length} 台设备 · 在线 ${onlineCount} 台`;
 
     filteredClients = filtered;
@@ -315,7 +441,7 @@
     clear(deviceList);
     if (resetScroll) deviceList.scrollTop = 0;
     if (!filtered.length) {
-      if (clients.length) deviceList.append(element("p", "muted small", "没有匹配的设备。"));
+      if (clients.length) deviceList.append(element("p", "muted small", "没有符合条件的设备。"));
       return;
     }
     const spacer = element("div", "device-virtual-spacer");
@@ -1930,6 +2056,29 @@
   });
 
   deviceSearch.addEventListener("input", () => renderClients({ resetScroll: true }));
+
+  function applyDeviceView() {
+    saveDeviceView();
+    syncDeviceControls();
+    renderClients({ resetScroll: true });
+  }
+
+  for (const [control, key] of [[statusFilter, "status"], [osFilter, "os"], [changeFilter, "change"], [sortSelect, "sort"]]) {
+    control.addEventListener("change", () => {
+      deviceView[key] = control.value;
+      applyDeviceView();
+    });
+  }
+  sortDirButton.addEventListener("click", () => {
+    deviceView.dir = deviceView.dir === "asc" ? "desc" : "asc";
+    applyDeviceView();
+  });
+  filterResetButton.addEventListener("click", () => {
+    deviceView = { ...DEVICE_VIEW_DEFAULTS };
+    deviceSearch.value = "";
+    applyDeviceView();
+  });
+
   deviceList.addEventListener("scroll", () => {
     if (deviceScrollFrame) return;
     deviceScrollFrame = requestAnimationFrame(() => {
@@ -1961,6 +2110,7 @@
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !dashboardView.hidden) void refreshLive();
   });
+  syncDeviceControls();
   if (credentials) {
     showDashboard();
     loadClients(null);
